@@ -498,12 +498,18 @@ class VDSClient:
 
         Supports both dict (Elasticsearch) and list (direct scanning) structures
         """
+        logger.info(f"_get_vds_handle called with survey_id: '{survey_id}'")
+        logger.info(f"  available_surveys type: {type(self.available_surveys)}")
+        logger.info(f"  available_surveys length: {len(self.available_surveys)}")
+
         # Check cache first
         if survey_id in self.vds_handles:
+            logger.info(f"  Found in cache!")
             return self.vds_handles[survey_id]
 
         # Determine if available_surveys is a dict or list
         is_dict = isinstance(self.available_surveys, dict)
+        logger.info(f"  is_dict: {is_dict}")
 
         # Get iterable of survey objects
         if is_dict:
@@ -526,16 +532,25 @@ class VDSClient:
         else:
             # Direct scanning mode: available_surveys is [{id: survey_id, ...}, ...]
             # Strategy 1: Try exact file_path match first
+            logger.info(f"  Strategy 1: Trying file_path match...")
             survey = next((s for s in self.available_surveys if s.get("file_path") == survey_id), None)
+            logger.info(f"  Strategy 1 result: {'FOUND' if survey else 'NOT FOUND'}")
 
             # Strategy 2: Fall back to ID-based match
             if not survey:
+                logger.info(f"  Strategy 2: Trying id match...")
                 survey = next((s for s in self.available_surveys if s.get("id") == survey_id), None)
+                logger.info(f"  Strategy 2 result: {'FOUND' if survey else 'NOT FOUND'}")
+                if survey:
+                    logger.info(f"  Matched survey: id='{survey.get('id')}', file_path='{survey.get('file_path')}'")
 
             # Strategy 3: Try partial path match
             if not survey and "/" in survey_id:
+                logger.info(f"  Strategy 3: Trying basename extraction...")
                 basename = survey_id.split("/")[-1].replace(".vds", "")
+                logger.info(f"  Extracted basename: '{basename}'")
                 survey = next((s for s in self.available_surveys if s.get("id") == basename), None)
+                logger.info(f"  Strategy 3 result: {'FOUND' if survey else 'NOT FOUND'}")
                 if survey:
                     logger.info(f"Resolved survey_id via basename extraction: {survey_id} -> {basename}")
 
