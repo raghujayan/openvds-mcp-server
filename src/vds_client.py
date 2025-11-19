@@ -803,8 +803,12 @@ class VDSClient:
         Uses Elasticsearch if available for rich metadata,
         otherwise uses cached survey data
         """
-        # Try Elasticsearch first for detailed metadata
-        if self.use_elasticsearch and self.es_client:
+        # Skip ES if survey_id looks like a file path (contains slashes)
+        # ES query parser fails on file paths like /vds-data/folder/file.vds
+        looks_like_file_path = "/" in survey_id or "\\" in survey_id
+
+        # Try Elasticsearch first for detailed metadata (only if not a file path)
+        if self.use_elasticsearch and self.es_client and not looks_like_file_path:
             try:
                 metadata = await self.es_client.get_survey_metadata(
                     survey_id=survey_id,
