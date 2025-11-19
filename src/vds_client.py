@@ -531,8 +531,6 @@ class VDSClient:
                 survey = self.available_surveys.get(basename)
                 if survey:
                     logger.info(f"Resolved survey_id via basename extraction: {survey_id} -> {basename}")
-
-            surveys_iter = self.available_surveys.values()
         else:
             # Direct scanning mode: available_surveys is [{id: survey_id, ...}, ...]
             # Strategy 1: Try exact file_path match first
@@ -557,8 +555,6 @@ class VDSClient:
                 logger.info(f"  Strategy 3 result: {'FOUND' if survey else 'NOT FOUND'}")
                 if survey:
                     logger.info(f"Resolved survey_id via basename extraction: {survey_id} -> {basename}")
-
-            surveys_iter = self.available_surveys
 
         if not survey:
             # Last resort: If survey_id looks like a file path and file exists, open it directly
@@ -588,7 +584,7 @@ class VDSClient:
             logger.error(f"Survey not found in available_surveys: {survey_id}")
             logger.error(f"  Available survey count: {len(self.available_surveys)}")
             if self.available_surveys:
-                sample_ids = [s.get('id', 'NO_ID') for s in list(surveys_iter)[:5]]
+                sample_ids = [s.get('id', 'NO_ID') for s in list(self.available_surveys)[:5]]
                 logger.error(f"  Sample survey IDs: {sample_ids}")
             logger.error(f"  NOTE: Only {len(self.available_surveys)} surveys cached. Survey may exist in ES but not in cache.")
             return None
