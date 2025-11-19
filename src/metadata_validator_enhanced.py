@@ -476,7 +476,10 @@ class EnhancedMetadataValidator:
             # Get all metadata keys
             keys = self.layout.getMetadataKeys()
 
-            for category, name in keys:
+            for metadata_key in keys:
+                # MetadataKey is an object with .category and .name attributes
+                category = metadata_key.category
+                name = metadata_key.name
                 key = f"{category}.{name}" if category else name
 
                 # Try different types

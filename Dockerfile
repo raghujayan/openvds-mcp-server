@@ -32,6 +32,7 @@ RUN python3 -c "import openvds; print('OpenVDS installed successfully')" || \
 COPY src/ ./src/
 COPY test_server.py .
 COPY test_validation_fix.py .
+COPY test_validation_comprehensive.py .
 
 ENV PYTHONUNBUFFERED=1
 ENV VDS_DATA_PATH=/data
