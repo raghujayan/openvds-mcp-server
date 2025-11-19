@@ -262,17 +262,28 @@ class ESMetadataClient:
             return {"error": "Elasticsearch not connected"}
 
         try:
-            # Search by file path containing survey_id
+            # Strategy 1: Try exact match on survey_id field first
             response = await self.es.search(
                 index=self.index_name,
                 query={
-                    "query_string": {
-                        "query": f"*{survey_id}*",
-                        "fields": ["file_path"]
+                    "term": {
+                        "survey_id.keyword": survey_id
                     }
                 },
                 size=1
             )
+
+            # Strategy 2: If not found, try wildcard match on file_path
+            if response['hits']['total']['value'] == 0:
+                response = await self.es.search(
+                    index=self.index_name,
+                    query={
+                        "wildcard": {
+                            "file_path": f"*{survey_id}*"
+                        }
+                    },
+                    size=1
+                )
 
             if response['hits']['total']['value'] == 0:
                 return {"error": f"Survey not found: {survey_id}"}
