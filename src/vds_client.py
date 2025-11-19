@@ -2169,19 +2169,21 @@ class VDSClient:
         """
         from metadata_validator_enhanced import EnhancedMetadataValidator
 
-        # Get survey metadata
+        # Get survey metadata (might fail if survey not in ES or 500-survey cache)
         survey = await self.get_survey_metadata(survey_id, include_stats=False)
-        if "error" in survey:
-            return {
-                "overall_status": "ERROR",
-                "validation_type": validation_type,
-                "survey_id": survey_id,
-                "details": f"Failed to get survey: {survey['error']}"
-            }
 
-        # Open VDS file using file_path from the survey metadata we just retrieved
-        # This ensures we can find surveys even if they're not in the 500-survey cache
-        file_path = survey.get("file_path") or survey_id
+        # Determine file_path to use for opening VDS file
+        # Priority: 1) file_path from survey metadata, 2) survey_id itself (might be a path)
+        if "error" not in survey:
+            file_path = survey.get("file_path") or survey_id
+        else:
+            # Survey metadata not available, but we can still try to open the file
+            # if survey_id looks like it could be a path or ID
+            file_path = survey_id
+            logger.warning(f"Survey metadata not available for {survey_id}, attempting direct file open")
+
+        # Open VDS file - _get_vds_handle will try:
+        # 1. Cache lookup, 2. Search in 500-survey list, 3. Direct file open if path exists
         vds_handle = self._get_vds_handle(file_path)
         if not vds_handle:
             return {
