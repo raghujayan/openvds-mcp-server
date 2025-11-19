@@ -491,10 +491,14 @@ class VDSClient:
         """
         Get or open a VDS handle for the survey
 
-        Enhanced to support multiple resolution strategies:
-        1. Check cache first (fastest)
-        2. Try exact file_path match (most reliable)
-        3. Fall back to survey ID match (backwards compatible)
+        Resolution strategies:
+        1. Check handle cache first (fastest)
+        2. Search in-memory survey list (500 cached surveys)
+        3. Translate path and open VDS file
+
+        NOTE: For surveys not in the 500-survey cache, callers should pass
+        the file_path from get_survey_metadata() result, not the survey_id.
+        get_survey_metadata() queries ES for all 2858+ surveys.
 
         Supports both dict (Elasticsearch) and list (direct scanning) structures
         """
@@ -502,9 +506,9 @@ class VDSClient:
         logger.info(f"  available_surveys type: {type(self.available_surveys)}")
         logger.info(f"  available_surveys length: {len(self.available_surveys)}")
 
-        # Check cache first
+        # Check handle cache first
         if survey_id in self.vds_handles:
-            logger.info(f"  Found in cache!")
+            logger.info(f"  Found in handle cache!")
             return self.vds_handles[survey_id]
 
         # Determine if available_surveys is a dict or list
@@ -557,11 +561,36 @@ class VDSClient:
             surveys_iter = self.available_surveys
 
         if not survey:
+            # Last resort: If survey_id looks like a file path and file exists, open it directly
+            # This handles surveys from ES that aren't in the 500-survey cache
+            if "/" in survey_id or "\\" in survey_id:
+                logger.info(f"  Survey not in cache, but survey_id looks like file path")
+                logger.info(f"  Attempting direct file open...")
+
+                # Translate path (in case it's an ES path like /vds-data/...)
+                file_path = self._translate_path(survey_id)
+
+                # Check if file exists
+                from pathlib import Path
+                if Path(file_path).exists():
+                    logger.info(f"  File exists! Opening directly: {file_path}")
+                    try:
+                        vds_handle = openvds.open(file_path)
+                        # Cache it
+                        self.vds_handles[survey_id] = vds_handle
+                        return vds_handle
+                    except Exception as e:
+                        logger.error(f"  Failed to open file: {e}")
+                        return None
+                else:
+                    logger.error(f"  File does not exist: {file_path}")
+
             logger.error(f"Survey not found in available_surveys: {survey_id}")
             logger.error(f"  Available survey count: {len(self.available_surveys)}")
             if self.available_surveys:
                 sample_ids = [s.get('id', 'NO_ID') for s in list(surveys_iter)[:5]]
                 logger.error(f"  Sample survey IDs: {sample_ids}")
+            logger.error(f"  NOTE: Only {len(self.available_surveys)} surveys cached. Survey may exist in ES but not in cache.")
             return None
 
         if survey.get("file_path", "").startswith("demo://"):
@@ -2154,9 +2183,10 @@ class VDSClient:
                 "details": f"Failed to get survey: {survey['error']}"
             }
 
-        # Open VDS file using survey_id (which might be file_path or id)
-        # _get_vds_handle has multiple resolution strategies to handle both
-        vds_handle = self._get_vds_handle(survey_id)
+        # Open VDS file using file_path from the survey metadata we just retrieved
+        # This ensures we can find surveys even if they're not in the 500-survey cache
+        file_path = survey.get("file_path") or survey_id
+        vds_handle = self._get_vds_handle(file_path)
         if not vds_handle:
             return {
                 "overall_status": "ERROR",

@@ -99,7 +99,7 @@ class EnhancedMetadataValidator:
         self.handle = handle
         self.layout = layout
         self.smart_matching = smart_matching
-        self.parse_wkt = parse_wkt
+        self.parse_wkt_enabled = parse_wkt  # Don't overwrite the parse_wkt() method!
 
         # Cache for parsed WKT and metadata
         self._wkt_cache = {}
@@ -514,7 +514,7 @@ class EnhancedMetadataValidator:
             crs_fields[key] = {"value": value}
 
             # If it's WKT, parse it
-            if isinstance(value, str) and "PROJCS" in value and self.parse_wkt:
+            if isinstance(value, str) and "PROJCS" in value and self.parse_wkt_enabled:
                 parsed = self.parse_wkt(value)
                 crs_fields[key]["parsed"] = parsed
                 suggested.update(parsed)
