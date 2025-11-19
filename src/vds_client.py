@@ -817,10 +817,29 @@ class VDSClient:
                 logger.error(f"Error getting metadata from Elasticsearch: {e}")
 
         # Fall back to cached survey data
+        # Try multiple matching strategies: ID match, file_path match, or basename match
+        survey = None
+
+        # Strategy 1: Exact ID match
         survey = next(
-            (s for s in self.available_surveys if s["id"] == survey_id),
+            (s for s in self.available_surveys if s.get("id") == survey_id),
             None
         )
+
+        # Strategy 2: Exact file_path match
+        if not survey:
+            survey = next(
+                (s for s in self.available_surveys if s.get("file_path") == survey_id),
+                None
+            )
+
+        # Strategy 3: Basename match (for paths like /vds-data/folder/file.vds)
+        if not survey and "/" in survey_id:
+            basename = survey_id.split("/")[-1].replace(".vds", "")
+            survey = next(
+                (s for s in self.available_surveys if s.get("id") == basename),
+                None
+            )
 
         if not survey:
             return {"error": f"Survey not found: {survey_id}"}
@@ -2131,7 +2150,8 @@ class VDSClient:
                 "details": f"Failed to get survey: {survey['error']}"
             }
 
-        # Open VDS file
+        # Open VDS file using survey_id (which might be file_path or id)
+        # _get_vds_handle has multiple resolution strategies to handle both
         vds_handle = self._get_vds_handle(survey_id)
         if not vds_handle:
             return {

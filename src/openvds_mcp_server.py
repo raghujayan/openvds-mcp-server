@@ -1555,19 +1555,11 @@ Example:
                     )
 
                     # Extract survey bounds from metadata
+                    # Metadata has inline_range/crossline_range/sample_range as [min, max] arrays
                     survey_bounds = {
-                        "inline_range": (
-                            survey_metadata["dimensions"]["inline_min"],
-                            survey_metadata["dimensions"]["inline_max"]
-                        ),
-                        "crossline_range": (
-                            survey_metadata["dimensions"]["crossline_min"],
-                            survey_metadata["dimensions"]["crossline_max"]
-                        ),
-                        "sample_range": (
-                            survey_metadata["dimensions"]["sample_min"],
-                            survey_metadata["dimensions"]["sample_max"]
-                        )
+                        "inline_range": tuple(survey_metadata.get("inline_range", [0, 0])),
+                        "crossline_range": tuple(survey_metadata.get("crossline_range", [0, 0])),
+                        "sample_range": tuple(survey_metadata.get("sample_range", [0, 0]))
                     }
 
                     # Verify coordinates
