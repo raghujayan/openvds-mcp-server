@@ -8,13 +8,50 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
-echo -e "${GREEN}========================================${NC}"
-echo -e "${GREEN}Starting VDS Explorer Stack${NC}"
-echo -e "${GREEN}========================================${NC}"
+# Parse arguments
+RESET_MODE=false
+if [ "$1" == "--reset" ]; then
+    RESET_MODE=true
+    echo -e "${YELLOW}========================================${NC}"
+    echo -e "${YELLOW}RESET MODE: Complete clean restart${NC}"
+    echo -e "${YELLOW}========================================${NC}"
+else
+    echo -e "${GREEN}========================================${NC}"
+    echo -e "${GREEN}Starting VDS Explorer Stack${NC}"
+    echo -e "${GREEN}========================================${NC}"
+fi
+
+# Function to restart Docker (clears stale mounts)
+restart_docker() {
+    echo -e "\n${YELLOW}Restarting Docker to clear cache...${NC}"
+    osascript -e 'quit app "Docker"' 2>/dev/null || true
+    sleep 3
+    open -a Docker
+
+    # Wait for Docker to be ready (max 90 seconds)
+    for i in {1..30}; do
+        if docker info >/dev/null 2>&1; then
+            echo -e "${GREEN}✓ Docker restarted and ready!${NC}"
+            return 0
+        fi
+        echo "Waiting for Docker... ($i/30)"
+        sleep 3
+    done
+
+    echo -e "${RED}✗ Docker failed to start${NC}"
+    exit 1
+}
 
 # Function to check if Docker is running
 check_docker() {
     echo -e "\n${YELLOW}Checking Docker...${NC}"
+
+    # If reset mode, always restart Docker
+    if [ "$RESET_MODE" = true ]; then
+        restart_docker
+        return 0
+    fi
+
     if ! docker info >/dev/null 2>&1; then
         echo -e "${YELLOW}Docker not running. Starting Docker Desktop...${NC}"
         open -a Docker
@@ -158,8 +195,11 @@ show_status() {
     echo -e "  Backend:  tail -f /tmp/backend.log"
     echo -e "  Frontend: tail -f /tmp/frontend.log"
 
-    echo -e "\n${YELLOW}To stop all services:${NC}"
-    echo -e "  ./stop-all.sh"
+    echo -e "\n${YELLOW}Commands:${NC}"
+    echo -e "  Stop all:        ./stop-all.sh"
+    echo -e "  Restart:         ./start-all.sh"
+    echo -e "  Complete reset:  ./start-all.sh --reset"
+    echo -e "                   (Stops all services, restarts Docker to clear cache)"
 
     echo -e "\n${GREEN}Opening browser...${NC}"
     sleep 2
@@ -168,6 +208,14 @@ show_status() {
 
 # Main execution
 main() {
+    # If reset mode, stop everything first
+    if [ "$RESET_MODE" = true ]; then
+        echo -e "\n${YELLOW}Stopping all existing services...${NC}"
+        ./stop-all.sh || true
+        echo -e "${GREEN}✓ All services stopped${NC}"
+        sleep 2
+    fi
+
     check_docker
     start_docker_services
     build_mcp_image

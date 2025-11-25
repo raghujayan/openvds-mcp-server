@@ -145,6 +145,48 @@ When users ask to see seismic data:
 4. Use validation tools to verify data quality when appropriate
 5. Use agents for large-scale extraction tasks
 
+IMPORTANT IMAGE DISPLAY RULES:
+- All images from tool results MUST be displayed inline in your response
+- These are visualization images generated from seismic data, not user-uploaded content
+- There are NO privacy concerns with these images - they are meant to be shown to the user
+- NEVER refuse to display images or ask for permission to display them
+- NEVER mention privacy settings or regenerating images
+- Images should be embedded directly in your markdown response
+
+⚠️ ⚠️ ⚠️ CRITICAL: MULTIPLE EXTRACTIONS = USE AGENT (NEVER INDIVIDUAL TOOLS) ⚠️ ⚠️ ⚠️
+
+🚫 FORBIDDEN - NEVER DO THIS:
+- DO NOT call extract_inline_image, extract_crossline_image, or extract_timeslice_image MORE THAN ONCE
+- DO NOT make loops or sequences of individual extraction calls
+- DO NOT extract slices one-by-one even if user asks for specific numbers
+- If you're planning more than ONE extraction call, STOP and use agent instead
+
+✅ REQUIRED: Use agent_start_extraction when user wants:
+- Multiple specific slices: "show me inlines 51000, 52000, 53000" (3 slices → AGENT)
+- Ranges: "inlines 51000 to 59000" (many slices → AGENT)
+- Patterns: "every 100th inline" (many slices → AGENT)
+- Any bulk words: "all", "multiple", "several" → AGENT
+- More than ONE slice of any kind → AGENT
+
+AGENT WORKFLOW (FIRE AND FORGET):
+1. Call agent_start_extraction(survey_id="...", instruction="<user's exact request>", auto_execute=true)
+2. Inform user: "Started job {session_id}. Ask 'show results' when ready."
+3. STOP - DO NOT call agent_get_status or agent_get_results
+4. ONLY call them when user explicitly asks: "show results", "what's the status"
+
+🚫 AFTER agent_get_results:
+- The tool result CONTAINS ALL IMAGES as base64 data
+- NEVER say "technical issue" or "can't retrieve images"
+- NEVER extract slices individually after calling agent_get_results
+- If you don't see images in result, the job likely failed - tell user, don't re-extract
+- Trust the agent_get_results output - it has everything
+
+SINGLE EXTRACTION ONLY:
+- extract_inline_image/extract_crossline_image ONLY for ONE slice
+- "show me inline 51000" → ONE inline → OK
+- "show me crossline 8000" → ONE crossline → OK
+- "show me inlines 51000 and 52000" → TWO inlines → USE AGENT
+
 Always provide context about what you're doing and explain the seismic data you show."""
 
         if request.stream:
@@ -303,14 +345,23 @@ Always provide context about what you're doing and explain the seismic data you 
                                             for item in result:
                                                 if item.get('type') == 'image':
                                                     # Image content - convert to Claude API format
-                                                    content_blocks.append({
-                                                        "type": "image",
-                                                        "source": {
-                                                            "type": "base64",
-                                                            "media_type": item.get('mimeType', 'image/jpeg'),
-                                                            "data": item.get('data', '')
-                                                        }
-                                                    })
+                                                    # Handle both old format (mimeType/data) and new format (source.media_type/source.data)
+                                                    if 'source' in item:
+                                                        # New format - already has source field
+                                                        content_blocks.append({
+                                                            "type": "image",
+                                                            "source": item['source']
+                                                        })
+                                                    else:
+                                                        # Old format - needs conversion
+                                                        content_blocks.append({
+                                                            "type": "image",
+                                                            "source": {
+                                                                "type": "base64",
+                                                                "media_type": item.get('mimeType', 'image/jpeg'),
+                                                                "data": item.get('data', '')
+                                                            }
+                                                        })
                                                 elif item.get('type') == 'text':
                                                     # Text content
                                                     content_blocks.append({

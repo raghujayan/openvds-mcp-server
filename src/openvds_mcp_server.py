@@ -1447,9 +1447,67 @@ Example:
                             type="text",
                             text=json.dumps({"error": "Agent manager not initialized"})
                         )]
-                    result = self.agent_manager.get_results(
-                        arguments.get("session_id")
-                    )
+
+                    # Get session ID
+                    session_id = arguments.get("session_id") or self.agent_manager.active_session_id
+                    session = self.agent_manager.sessions.get(session_id) if session_id else None
+
+                    if not session:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": f"Session {session_id} not found"})
+                        )]
+
+                    # Build response with images
+                    content_blocks = []
+
+                    # Add summary as text
+                    summary = {
+                        "session_id": session.session_id,
+                        "survey_id": session.survey_id,
+                        "instruction": session.instruction,
+                        "state": session.state.value,
+                        "summary": {
+                            "total_tasks": len(session.tasks),
+                            "completed": session.completed_count,
+                            "failed": session.failed_count
+                        }
+                    }
+                    content_blocks.append(TextContent(
+                        type="text",
+                        text=json.dumps(summary, indent=2)
+                    ))
+
+                    # Add images from completed tasks
+                    for task in session.tasks:
+                        if task.status == "completed" and task.result and "image_data" in task.result:
+                            # Extract image
+                            img_bytes = task.result["image_data"]
+                            img_format = detect_image_format(img_bytes)
+                            img_base64 = base64.b64encode(img_bytes).decode()
+
+                            # Add image with correct structure for frontend
+                            content_blocks.append({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": img_format,
+                                    "data": img_base64
+                                }
+                            })
+
+                            # Add metadata for this image
+                            metadata = {
+                                "type": task.type,
+                                "number": task.number,
+                                "statistics": task.result.get("statistics", task.result.get("data_summary", {}))
+                            }
+                            content_blocks.append(TextContent(
+                                type="text",
+                                text=json.dumps(metadata, indent=2)
+                            ))
+
+                    return content_blocks
 
                 # Compute Agent Tools (Phase 1)
                 elif name == "compute_global_stats":

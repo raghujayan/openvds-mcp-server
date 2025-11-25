@@ -1,0 +1,51 @@
+{
+  "profiles": [
+    {
+      "id": "corporate-store",
+      "name": "Corporate Store",
+      "description": "Fast local SSD (FATSO)",
+      "path": "/Volumes/FATSO/VDS",
+      "type": "local",
+      "icon": "💾",
+      "performance": "fast",
+      "requires_vpn": false,
+      "default": false
+    },
+    {
+      "id": "interpretation-group",
+      "name": "Interpretation Group",
+      "description": "Shared NAS (requires VPN)",
+      "path": "/Volumes/Hue/Datasets/VDS",
+      "type": "network",
+      "icon": "🌐",
+      "performance": "network",
+      "requires_vpn": true,
+      "default": true
+    },
+    {
+      "id": "osdu",
+      "name": "OSDU",
+      "description": "OSDU Data Platform integration",
+      "path": "",
+      "type": "cloud",
+      "icon": "☁️",
+      "performance": "cloud",
+      "requires_vpn": false,
+      "default": false,
+      "enabled": false,
+      "setup_required": true
+    }
+  ],
+  "allow_custom": true,
+  "custom_profile_template": {
+    "id": "custom",
+    "name": "Custom Path",
+    "description": "User-specified VDS location",
+    "path": "",
+    "type": "custom",
+    "icon": "📁",
+    "performance": "unknown",
+    "requires_vpn": false,
+    "default": false
+  }
+}

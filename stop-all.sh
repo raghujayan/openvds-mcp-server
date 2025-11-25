@@ -28,11 +28,31 @@ else
     echo -e "${YELLOW}Backend not running${NC}"
 fi
 
-# Stop Docker containers
-echo -e "\n${YELLOW}Stopping Docker services...${NC}"
+# Stop any running MCP containers
+echo -e "\n${YELLOW}Stopping OpenVDS MCP containers...${NC}"
+MCP_CONTAINERS=$(docker ps -q --filter "ancestor=openvds-mcp-server:latest")
+if [ ! -z "$MCP_CONTAINERS" ]; then
+    echo "$MCP_CONTAINERS" | xargs docker stop
+    echo -e "${GREEN}✓ MCP containers stopped${NC}"
+else
+    echo -e "${YELLOW}No MCP containers running${NC}"
+fi
+
+# Stop Docker compose services
+echo -e "\n${YELLOW}Stopping Docker Compose services...${NC}"
 cd /Users/raghu/code/openvds-mcp-server
 docker-compose down
 echo -e "${GREEN}✓ Docker services stopped${NC}"
+
+# Clean up any orphaned containers
+echo -e "\n${YELLOW}Cleaning up orphaned containers...${NC}"
+ORPHANED=$(docker ps -a -q --filter "name=openvds-mcp-server" --filter "status=exited")
+if [ ! -z "$ORPHANED" ]; then
+    echo "$ORPHANED" | xargs docker rm
+    echo -e "${GREEN}✓ Orphaned containers removed${NC}"
+else
+    echo -e "${YELLOW}No orphaned containers${NC}"
+fi
 
 echo -e "\n${GREEN}========================================${NC}"
 echo -e "${GREEN}All services stopped!${NC}"

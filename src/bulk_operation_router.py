@@ -46,7 +46,9 @@ class BulkOperationRouter:
         """
 
         # Check single extraction tools that might be misused for bulk
-        if tool_name in ["extract_inline_image", "extract_crossline_image", "extract_timeslice_image"]:
+        # Includes both data extraction and image extraction tools
+        if tool_name in ["extract_inline", "extract_crossline", "extract_timeslice",
+                          "extract_inline_image", "extract_crossline_image", "extract_timeslice_image"]:
             return self._detect_extraction_bulk(tool_name, arguments, context)
 
         # Not a bulk-capable tool

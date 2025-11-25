@@ -7,7 +7,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, CollapsibleImage, CollapsibleValidationReport } from '../components';
+import { CollapsibleToolCall, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ScaleOutConfig } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
 
 export default function ChatPage() {
@@ -21,12 +21,13 @@ export default function ChatPage() {
   const [isStatusPanelOpen, setIsStatusPanelOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToNewMessage = () => {
+    // Scroll to show the start of the last message at the top of viewport
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   useEffect(() => {
-    scrollToBottom();
+    scrollToNewMessage();
   }, [messages, currentResponse]);
 
   // Timer effect for elapsed time
@@ -357,15 +358,38 @@ export default function ChatPage() {
   };
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      width: '100%',
-      height: '100vh',
-      backgroundColor: '#2c323a',
-      overflow: 'hidden'
-    }}>
-      {/* Header - Bluware Dark Theme */}
+    <>
+      <style>{`
+        @keyframes shimmer {
+          0% {
+            background-position: -200% 0;
+          }
+          100% {
+            background-position: 200% 0;
+          }
+        }
+        .processing-shimmer {
+          background: linear-gradient(
+            90deg,
+            #6b7280 0%,
+            #8b92a0 25%,
+            #9ca3af 50%,
+            #8b92a0 75%,
+            #6b7280 100%
+          );
+          background-size: 200% 100%;
+          animation: shimmer 2s ease-in-out infinite;
+        }
+      `}</style>
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100vh',
+        backgroundColor: '#2c323a',
+        overflow: 'hidden'
+      }}>
+        {/* Header - Bluware Dark Theme */}
       <header
         style={{
           height: '64px',
@@ -390,13 +414,21 @@ export default function ChatPage() {
             }}
           />
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <h1 style={{ color: '#cedfe7', fontSize: '18px', fontWeight: 'bold', margin: 0 }}>VDS Copilot</h1>
-            <p style={{ color: '#9ca3af', fontSize: '10px', margin: 0 }}>AI-Powered Seismic Data Exploration</p>
+            <h1 style={{ color: '#cedfe7', fontSize: '18px', fontWeight: 'bold', margin: 0 }}>Bluware Subsurface Insights</h1>
+            <p style={{ color: '#9ca3af', fontSize: '10px', margin: 0 }}>Chat with your subsurface. Interpret Smarter.</p>
           </div>
         </div>
 
-        {/* Status Button */}
-        <button
+        {/* Right side controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          {/* VDS Profile Selector */}
+          <VDSProfileSelector />
+
+          {/* ScaleOut Config */}
+          <ScaleOutConfig />
+
+          {/* Status Button */}
+          <button
           onClick={() => setIsStatusPanelOpen(true)}
           style={{
             padding: '8px 16px',
@@ -437,6 +469,7 @@ export default function ChatPage() {
           </svg>
           System Status
         </button>
+        </div>
       </header>
 
       {/* Messages */}
@@ -447,9 +480,10 @@ export default function ChatPage() {
         padding: '16px 24px'
       }}>
         <div style={{ maxWidth: '896px', margin: '0 auto' }}>
-          {messages.map((message) => (
+          {messages.map((message, index) => (
             <div
               key={message.id}
+              ref={index === messages.length - 1 ? messagesEndRef : null}
               style={{
                 display: 'flex',
                 justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
@@ -535,7 +569,7 @@ export default function ChatPage() {
                     }}></div>
                   </div>
                   <span style={{ fontSize: '14px', fontWeight: 500, color: '#9ca3af' }}>
-                    VDS Copilot is thinking... {(elapsedTime / 1000).toFixed(1)}s
+                    Providing Insights... {(elapsedTime / 1000).toFixed(1)}s
                   </span>
                 </div>
               </div>
@@ -566,8 +600,6 @@ export default function ChatPage() {
               </div>
             </div>
           )}
-
-          <div ref={messagesEndRef} />
         </div>
       </div>
 
@@ -605,16 +637,17 @@ export default function ChatPage() {
             <button
               onClick={handleSend}
               disabled={isLoading || !input.trim()}
+              className={isLoading ? 'processing-shimmer' : ''}
               style={{
                 padding: '12px 24px',
-                backgroundColor: isLoading || !input.trim() ? '#6b7280' : '#1976d2',
+                backgroundColor: isLoading ? undefined : (!input.trim() ? '#6b7280' : '#1976d2'),
                 color: '#fff',
                 borderRadius: '8px',
                 border: 'none',
                 fontWeight: 500,
                 fontSize: '14px',
                 cursor: isLoading || !input.trim() ? 'not-allowed' : 'pointer',
-                transition: 'background-color 0.2s',
+                transition: isLoading ? 'none' : 'background-color 0.2s',
                 whiteSpace: 'nowrap'
               }}
               onMouseEnter={(e) => {
@@ -628,7 +661,7 @@ export default function ChatPage() {
                 }
               }}
             >
-              {isLoading ? 'Sending...' : 'Send'}
+              {isLoading ? 'Processing...' : 'Ask'}
             </button>
           </div>
           <div style={{ fontSize: '12px', marginTop: '8px', color: '#9ca3af' }}>
@@ -642,6 +675,7 @@ export default function ChatPage() {
         isOpen={isStatusPanelOpen}
         onClose={() => setIsStatusPanelOpen(false)}
       />
-    </div>
+      </div>
+    </>
   );
 }

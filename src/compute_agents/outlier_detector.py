@@ -7,6 +7,7 @@ Strategy:
 - Z-score analysis across volume (mean ± 3σ thresholds)
 - Returns coordinates of outlier voxels
 - Clusters nearby outliers into "zones of interest"
+- CACHING: Results cached per (survey_id, parameters) to avoid recomputation
 
 Output: List of (inline, xline, time, amplitude, z-score)
 NO interpretation - just numerical coordinates and amplitudes.
@@ -39,6 +40,10 @@ class OutlierDetectorAgent:
             vds_client: VDSClient instance for data access
         """
         self.vds_client = vds_client
+        # Cache for computation results: (survey_id, z_threshold, decimation, cluster_params) -> result
+        self._cache = {}
+        self._cache_hits = 0
+        self._cache_misses = 0
 
     def detect_outliers(
         self,
@@ -103,7 +108,42 @@ class OutlierDetectorAgent:
         if not self.vds_client:
             raise ValueError("VDS client not initialized")
 
-        logger.info(f"Starting outlier detection for {survey_id} (z_threshold={z_threshold})")
+        # Check cache first
+        cache_key = (survey_id, z_threshold, decimation_factor, max_outliers, cluster_distance, min_cluster_size)
+        if cache_key in self._cache:
+            self._cache_hits += 1
+            cached_result = self._cache[cache_key].copy()
+            cached_result['from_cache'] = True
+            cached_result['cache_stats'] = {
+                'cache_hits': self._cache_hits,
+                'cache_misses': self._cache_misses,
+                'cache_size': len(self._cache)
+            }
+            logger.info(f"✓ CACHE HIT for {survey_id} (z_threshold={z_threshold}, decimation={decimation_factor})")
+            logger.info(f"  Cache stats: {self._cache_hits} hits, {self._cache_misses} misses, {len(self._cache)} entries")
+            return cached_result
+
+        self._cache_misses += 1
+        logger.info(f"Starting outlier detection for {survey_id}")
+        logger.info("=" * 60)
+        logger.info("PARAMETERS:")
+        logger.info(f"  z_threshold={z_threshold}")
+        logger.info(f"    → Outlier threshold: mean ± {z_threshold}σ")
+        logger.info(f"    → Higher = fewer, stronger outliers; lower = more outliers")
+        logger.info(f"  decimation_factor={decimation_factor}")
+        logger.info(f"    → Sample every {decimation_factor}th inline/crossline")
+        logger.info(f"    → Lower = more thorough but slower, higher = faster")
+        logger.info(f"  max_outliers={max_outliers:,}")
+        logger.info(f"    → Maximum outliers to return")
+        logger.info(f"  cluster_distance={cluster_distance}")
+        logger.info(f"    → Distance threshold for spatial clustering (samples)")
+        logger.info(f"    → Outliers within this distance are grouped together")
+        logger.info(f"  min_cluster_size={min_cluster_size}")
+        logger.info(f"    → Minimum outliers needed to form a cluster")
+        logger.info(f"    → Smaller clusters are ignored as noise")
+        logger.info("=" * 60)
+        logger.info(f"  Cache: MISS (computing from scratch)")
+        logger.info(f"  Cache stats: {self._cache_hits} hits, {self._cache_misses} misses, {len(self._cache)} entries")
 
         # Get VDS handle
         handle = self.vds_client._get_vds_handle(survey_id)
@@ -290,6 +330,18 @@ class OutlierDetectorAgent:
                 'threshold_value': threshold_value,
                 'execution_time_ms': execution_time_ms
             }
+        }
+
+        # Store result in cache for future requests
+        self._cache[cache_key] = result.copy()
+        logger.info(f"✓ Result cached for future requests (cache size: {len(self._cache)})")
+
+        # Add cache metadata to result
+        result['from_cache'] = False
+        result['cache_stats'] = {
+            'cache_hits': self._cache_hits,
+            'cache_misses': self._cache_misses,
+            'cache_size': len(self._cache)
         }
 
         logger.info(f"Outlier detection complete in {execution_time_ms:.1f}ms")

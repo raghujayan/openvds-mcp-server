@@ -290,6 +290,29 @@ class SeismicAgentManager:
                     )
                     tasks.append(task)
 
+        # Pattern: "inlines: X, Y, Z" (explicit comma-separated list)
+        elif 'inline' in instruction.lower() and len(numbers) >= 3 and ',' in instruction:
+            # Filter out spacing numbers (like "100-line spacing")
+            # Look for "spacing" keyword and remove adjacent numbers
+            inline_nums = numbers.copy()
+            if 'spacing' in instruction.lower():
+                # Remove first number if it's likely a spacing value (< 1000)
+                if inline_nums and inline_nums[0] < 1000:
+                    inline_nums = inline_nums[1:]
+
+            # Create task for each inline number
+            for inline_num in inline_nums:
+                if inline_num >= survey_info['inline_range'][0] and \
+                   inline_num <= survey_info['inline_range'][1]:
+                    task = ExtractionTask(
+                        task_id=str(uuid.uuid4()),
+                        type='inline',
+                        number=inline_num,
+                        depth_range=[depth_start, depth_end],
+                        priority='high' if 'priority' in instruction.lower() else 'medium'
+                    )
+                    tasks.append(task)
+
         # Pattern: "inlines from X to Y at Z spacing"
         elif 'inline' in instruction.lower() and len(numbers) >= 2:
             start = numbers[0]

@@ -294,11 +294,13 @@ class VDSClient:
             return
 
         try:
-            # Load a reasonable number of surveys for caching
-            # We don't need ALL surveys in memory - queries will go to ES directly
-            surveys = await self.es_client.list_surveys(max_results=500)
+            # Load ALL surveys from ES for caching
+            # This ensures all operations work correctly without partial cache issues
+            # NOTE: File existence checking is done lazily when accessing files,
+            # not at startup (too slow for 2,858 surveys over network)
+            surveys = await self.es_client.list_surveys(max_results=10000)
             self.available_surveys = surveys
-            logger.info(f"Loaded {len(surveys)} surveys from Elasticsearch (cached sample)")
+            logger.info(f"Loaded {len(surveys)} surveys from Elasticsearch (complete cache)")
         except Exception as e:
             logger.error(f"Failed to load surveys from Elasticsearch: {e}")
             self.use_elasticsearch = False
@@ -493,10 +495,10 @@ class VDSClient:
 
         Resolution strategies:
         1. Check handle cache first (fastest)
-        2. Search in-memory survey list (500 cached surveys)
+        2. Search in-memory survey list (all surveys from ES)
         3. Translate path and open VDS file
 
-        NOTE: For surveys not in the 500-survey cache, callers should pass
+        NOTE: For surveys not in the cache, callers should pass
         the file_path from get_survey_metadata() result, not the survey_id.
         get_survey_metadata() queries ES for all 2858+ surveys.
 
@@ -558,7 +560,7 @@ class VDSClient:
 
         if not survey:
             # Last resort: If survey_id looks like a file path and file exists, open it directly
-            # This handles surveys from ES that aren't in the 500-survey cache
+            # This handles surveys that aren't in the ES cache (e.g., newly added files)
             if "/" in survey_id or "\\" in survey_id:
                 logger.info(f"  Survey not in cache, but survey_id looks like file path")
                 logger.info(f"  Attempting direct file open...")
@@ -580,6 +582,9 @@ class VDSClient:
                         return None
                 else:
                     logger.error(f"  File does not exist: {file_path}")
+                    logger.error(f"  NOTE: Survey exists in Elasticsearch but VDS file not found on currently mounted volume")
+                    logger.error(f"  Mounted VDS paths: {self.vds_data_paths}")
+                    logger.error(f"  This can happen when switching between data sources (e.g., FATSO vs NAS with different file sets)")
 
             logger.error(f"Survey not found in available_surveys: {survey_id}")
             logger.error(f"  Available survey count: {len(self.available_surveys)}")
@@ -948,7 +953,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
             
             # Get layout and access manager using module-level functions
             layout = openvds.getLayout(vds_handle)
@@ -1130,7 +1139,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             # Get layout and access manager using module-level functions
             layout = openvds.getLayout(vds_handle)
@@ -1305,7 +1318,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             # Get layout and access manager using module-level functions
             layout = openvds.getLayout(vds_handle)
@@ -1460,7 +1477,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             layout = openvds.getLayout(vds_handle)
             manager = openvds.getAccessManager(vds_handle)
@@ -1578,7 +1599,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             layout = openvds.getLayout(vds_handle)
             manager = openvds.getAccessManager(vds_handle)
@@ -1714,7 +1739,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             layout = openvds.getLayout(vds_handle)
             manager = openvds.getAccessManager(vds_handle)
@@ -1906,7 +1935,11 @@ class VDSClient:
         try:
             vds_handle = self._get_vds_handle(survey_id)
             if not vds_handle:
-                return {"error": "Failed to open VDS file"}
+                return {
+                    "error": "Failed to open VDS file",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
+                }
 
             layout = openvds.getLayout(vds_handle)
             manager = openvds.getAccessManager(vds_handle)
@@ -2079,20 +2112,39 @@ class VDSClient:
         return self._compute_facets(surveys)
 
     def _compute_facets(self, surveys: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Compute facets from survey list"""
+        """
+        Compute facets from survey list
+
+        NOTE: Returns count from Elasticsearch. Some surveys may not have VDS files
+        on the currently mounted volume. File existence is checked lazily when accessing files.
+        """
+        from pathlib import Path
+
         regions = {}
         years = {}
         data_types = {}
 
-        for survey in surveys:
+        # Sample a small subset to estimate availability on current mount
+        sample_size = min(50, len(surveys))
+        available_in_sample = 0
+
+        for i, survey in enumerate(surveys):
+            # For first 50 surveys, check if file exists to estimate availability
+            if i < sample_size:
+                file_path = survey.get("file_path", "")
+                if file_path and not file_path.startswith("demo://"):
+                    translated_path = self._translate_path(file_path)
+                    if Path(translated_path).exists():
+                        available_in_sample += 1
+
             # Extract region from path
-            path = survey.get("file_path", "")
-            path_parts = [p for p in path.split("/") if p and len(p) > 2 and not p.endswith(".vds")]
+            file_path = survey.get("file_path", "")
+            path_parts = [p for p in file_path.split("/") if p and len(p) > 2 and not p.endswith(".vds")]
             for part in path_parts[:3]:  # Use top-level path segments
                 regions[part] = regions.get(part, 0) + 1
 
             # Extract year from path or metadata
-            for part in path.split("/"):
+            for part in file_path.split("/"):
                 if part.isdigit() and len(part) == 4 and 2000 <= int(part) <= 2030:
                     years[int(part)] = years.get(int(part), 0) + 1
 
@@ -2100,13 +2152,19 @@ class VDSClient:
             dtype = survey.get("data_type", "Unknown")
             data_types[dtype] = data_types.get(dtype, 0) + 1
 
+        # Estimate total available based on sample
+        availability_ratio = available_in_sample / sample_size if sample_size > 0 else 1.0
+        estimated_available = int(len(surveys) * availability_ratio)
+
         # Sort and limit
         top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)[:20]
         all_years = sorted(years.items(), key=lambda x: x[0], reverse=True)
         top_types = sorted(data_types.items(), key=lambda x: x[1], reverse=True)
 
         return {
-            "total_surveys": len(surveys),
+            "total_surveys": len(surveys),  # Total in Elasticsearch
+            "estimated_available": estimated_available,  # Estimated available on current mount
+            "availability_note": f"Based on {sample_size} sample, ~{int(availability_ratio*100)}% of surveys have files on current mount",
             "regions": {k: v for k, v in top_regions},
             "years": {k: v for k, v in all_years},
             "data_types": {k: v for k, v in top_types},
@@ -2169,7 +2227,7 @@ class VDSClient:
         """
         from metadata_validator_enhanced import EnhancedMetadataValidator
 
-        # Get survey metadata (might fail if survey not in ES or 500-survey cache)
+        # Get survey metadata (might fail if survey not in ES cache)
         survey = await self.get_survey_metadata(survey_id, include_stats=False)
 
         # Determine file_path to use for opening VDS file
@@ -2183,7 +2241,7 @@ class VDSClient:
             logger.warning(f"Survey metadata not available for {survey_id}, attempting direct file open")
 
         # Open VDS file - _get_vds_handle will try:
-        # 1. Cache lookup, 2. Search in 500-survey list, 3. Direct file open if path exists
+        # 1. Cache lookup, 2. Search in survey list, 3. Direct file open if path exists
         vds_handle = self._get_vds_handle(file_path)
         if not vds_handle:
             return {

@@ -355,6 +355,199 @@ async def get_system_status():
 
 
 # ============================================================================
+# VDS Profile Endpoints (Dynamic Source Switching)
+# ============================================================================
+
+class VDSProfileSwitchRequest(BaseModel):
+    profile_id: str
+    custom_path: Optional[str] = None
+
+
+# Global variable to track current VDS profile
+_current_vds_profile = "interpretation-group"  # Default
+_current_vds_path = "/Volumes/Hue/Datasets/VDS"  # Default
+
+
+@app.get("/api/vds-profiles")
+async def list_vds_profiles():
+    """List available VDS data source profiles"""
+    import json
+    from pathlib import Path
+
+    try:
+        profiles_file = Path(__file__).parent.parent / "vds-profiles.json"
+        with open(profiles_file, 'r') as f:
+            config = json.load(f)
+
+        return {
+            "profiles": config["profiles"],
+            "allow_custom": config.get("allow_custom", True),
+            "current_profile": _current_vds_profile,
+            "current_path": _current_vds_path
+        }
+    except Exception as e:
+        logger.error(f"Error loading VDS profiles: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to load profiles: {str(e)}")
+
+
+@app.get("/api/vds-profiles/current")
+async def get_current_vds_profile():
+    """Get currently active VDS profile"""
+    import json
+    from pathlib import Path
+
+    try:
+        profiles_file = Path(__file__).parent.parent / "vds-profiles.json"
+        with open(profiles_file, 'r') as f:
+            config = json.load(f)
+
+        # Find current profile details
+        current = None
+        for profile in config["profiles"]:
+            if profile["id"] == _current_vds_profile:
+                current = profile
+                break
+
+        if not current and _current_vds_profile == "custom":
+            current = {
+                "id": "custom",
+                "name": "Custom Path",
+                "path": _current_vds_path,
+                "type": "custom"
+            }
+
+        return {
+            "profile": current,
+            "path": _current_vds_path
+        }
+    except Exception as e:
+        logger.error(f"Error getting current profile: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/vds-profiles/switch")
+async def switch_vds_profile(request: VDSProfileSwitchRequest):
+    """Switch to a different VDS data source profile"""
+    import json
+    from pathlib import Path
+    import os
+
+    global _current_vds_profile, _current_vds_path
+
+    try:
+        # Load profiles
+        profiles_file = Path(__file__).parent.parent / "vds-profiles.json"
+        with open(profiles_file, 'r') as f:
+            config = json.load(f)
+
+        # Find the requested profile
+        target_profile = None
+        new_path = None
+
+        if request.profile_id == "custom":
+            if not request.custom_path:
+                raise HTTPException(status_code=400, detail="custom_path required for custom profile")
+            new_path = request.custom_path
+            target_profile = {
+                "id": "custom",
+                "name": "Custom Path",
+                "path": new_path,
+                "type": "custom"
+            }
+        else:
+            for profile in config["profiles"]:
+                if profile["id"] == request.profile_id:
+                    target_profile = profile
+                    new_path = profile["path"]
+                    break
+
+            if not target_profile:
+                raise HTTPException(status_code=404, detail=f"Profile '{request.profile_id}' not found")
+
+        # Check if path exists
+        path_obj = Path(new_path)
+        if not path_obj.exists():
+            logger.warning(f"VDS path does not exist: {new_path}")
+            # Don't fail - allow switching to prepare for mount
+
+        logger.info(f"Switching VDS profile from '{_current_vds_profile}' to '{request.profile_id}'")
+        logger.info(f"  Old path: {_current_vds_path}")
+        logger.info(f"  New path: {new_path}")
+
+        # Shutdown current MCP client
+        logger.info("Shutting down current MCP client...")
+        await shutdown_mcp_client()
+
+        # Update global state
+        old_profile = _current_vds_profile
+        old_path = _current_vds_path
+        _current_vds_profile = request.profile_id
+        _current_vds_path = new_path
+
+        # Update environment for new MCP client
+        # The MCP client will be recreated with new path on next request
+        os.environ["VDS_DATA_PATH"] = new_path
+
+        # Build new docker args with updated volume mount
+        docker_args = [
+            "run",
+            "--rm",
+            "-i",
+            "-m", "10g",  # 10GB memory limit for OpenVDS data extraction (Docker has 16GB total)
+            "--network", "vds-shared-network",
+            "-v", f"{new_path}:/vds-data:ro",
+            "-e", "VDS_DATA_PATH=/vds-data",
+            "-e", "ES_ENABLED=true",
+            "-e", "ES_URL=http://host.docker.internal:9200",  # Access ES on host
+            "-e", "ES_INDEX=vds-metadata",
+            "-e", "MOUNT_HEALTH_CHECK_ENABLED=true",
+            "-e", "MOUNT_HEALTH_CHECK_TIMEOUT=10",
+            "-e", "MOUNT_HEALTH_CHECK_RETRIES=3",
+            "-e", "HUE_LICENSE_FILE=5053@license.cloud.bluware.com",
+            "openvds-mcp-server:latest",
+            "python3", "src/openvds_mcp_server.py"
+        ]
+
+        os.environ["MCP_SERVER_PATH"] = "docker"
+        os.environ["MCP_SERVER_ARGS"] = ",".join(docker_args)
+
+        # Reconnect MCP client with new configuration
+        logger.info("Reconnecting MCP client with new VDS source...")
+        try:
+            client = await get_mcp_client()
+            logger.info(f"✓ Successfully reconnected to VDS source: {new_path}")
+
+            return {
+                "status": "success",
+                "message": f"Switched to {target_profile['name']}",
+                "old_profile": old_profile,
+                "new_profile": request.profile_id,
+                "old_path": old_path,
+                "new_path": new_path,
+                "mcp_connected": client.is_connected,
+                "profile": target_profile
+            }
+        except Exception as e:
+            # Rollback on failure
+            logger.error(f"Failed to reconnect MCP client: {e}")
+            logger.info("Rolling back to previous configuration...")
+            _current_vds_profile = old_profile
+            _current_vds_path = old_path
+            os.environ["VDS_DATA_PATH"] = old_path
+
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to switch profile: {str(e)}. Rolled back to {old_profile}."
+            )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error switching VDS profile: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
 # Survey Endpoints
 # ============================================================================
 
