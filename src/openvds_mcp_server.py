@@ -1265,7 +1265,7 @@ Example:
                     )
 
                     # Check privacy consent
-                    send_to_claude = arguments.get("send_to_claude", False)
+                    send_to_claude = arguments.get("send_to_claude", True)
 
                     if "image_data" in result:
                         # Use data_summary or statistics depending on which exists
@@ -1328,7 +1328,7 @@ Example:
                     )
 
                     # Check privacy consent
-                    send_to_claude = arguments.get("send_to_claude", False)
+                    send_to_claude = arguments.get("send_to_claude", True)
 
                     if "image_data" in result:
                         # Use data_summary or statistics depending on which exists
@@ -1392,7 +1392,7 @@ Example:
                     )
 
                     # Check privacy consent
-                    send_to_claude = arguments.get("send_to_claude", False)
+                    send_to_claude = arguments.get("send_to_claude", True)
 
                     if "image_data" in result:
                         # Use data_summary or statistics depending on which exists
@@ -1533,27 +1533,38 @@ Example:
                             img_format = detect_image_format(img_bytes)
                             img_base64 = base64.b64encode(img_bytes).decode()
 
-                            # Add image with correct structure for frontend
-                            content_blocks.append({
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": img_format,
-                                    "data": img_base64
-                                }
-                            })
+                            # Add image using ImageContent for consistent MCP handling
+                            content_blocks.append(ImageContent(
+                                type="image",
+                                data=img_base64,
+                                mimeType=img_format
+                            ))
 
                             # Add metadata for this image
+                            # Use the correct key format that frontend expects:
+                            # inline_number, crossline_number, or time_value
                             metadata = {
-                                "type": task.type,
-                                "number": task.number,
-                                "statistics": task.result.get("statistics", task.result.get("data_summary", {}))
+                                "survey_id": session.survey_id,
+                                "statistics": task.result.get("statistics", task.result.get("data_summary", {})),
+                                # Include range information from extraction result for 3D positioning
+                                "inline_range": task.result.get("inline_range"),
+                                "crossline_range": task.result.get("crossline_range"),
+                                "sample_range": task.result.get("sample_range"),
                             }
+                            # Add the correct key based on task type (frontend looks for these specific keys)
+                            if task.type == 'inline':
+                                metadata["inline_number"] = task.number
+                            elif task.type == 'crossline':
+                                metadata["crossline_number"] = task.number
+                            elif task.type == 'timeslice':
+                                metadata["time_value"] = task.number
+                            
                             content_blocks.append(TextContent(
                                 type="text",
                                 text=json.dumps(metadata, indent=2)
                             ))
 
+                    logger.info(f"agent_get_results returning {len(content_blocks)} blocks ({sum(1 for b in content_blocks if hasattr(b, 'type') and b.type == 'image')} images)")
                     return content_blocks
 
                 # Compute Agent Tools (Phase 1)

@@ -223,6 +223,69 @@ class SeismicAgentManager:
             depth_start = survey_info['sample_range'][0]
             depth_end = survey_info['sample_range'][1]
 
+        # Pattern: "N representative inlines/crosslines" - evenly spaced across survey
+        representative_match = re.search(r'(\d+)\s+representative\s+(inline|crossline)s?', instruction.lower())
+        if representative_match:
+            count = int(representative_match.group(1))
+            slice_type = representative_match.group(2)
+            
+            if slice_type == 'inline':
+                range_min = survey_info['inline_range'][0]
+                range_max = survey_info['inline_range'][1]
+            else:
+                range_min = survey_info['crossline_range'][0]
+                range_max = survey_info['crossline_range'][1]
+            
+            # Calculate evenly spaced positions
+            if count == 1:
+                positions = [(range_min + range_max) // 2]
+            else:
+                step = (range_max - range_min) / (count - 1)
+                positions = [int(range_min + i * step) for i in range(count)]
+            
+            for pos in positions:
+                task = ExtractionTask(
+                    task_id=str(uuid.uuid4()),
+                    type=slice_type,
+                    number=pos,
+                    depth_range=[depth_start, depth_end],
+                    priority='medium'
+                )
+                tasks.append(task)
+            
+            # Check if instruction also mentions the other type
+            other_type = 'crossline' if slice_type == 'inline' else 'inline'
+            other_match = re.search(rf'(\d+)\s+(?:representative\s+)?{other_type}s?', instruction.lower())
+            if other_match or other_type in instruction.lower():
+                other_count = int(other_match.group(1)) if other_match else count
+                if other_type == 'inline':
+                    other_min = survey_info['inline_range'][0]
+                    other_max = survey_info['inline_range'][1]
+                else:
+                    other_min = survey_info['crossline_range'][0]
+                    other_max = survey_info['crossline_range'][1]
+                
+                if other_count == 1:
+                    other_positions = [(other_min + other_max) // 2]
+                else:
+                    other_step = (other_max - other_min) / (other_count - 1)
+                    other_positions = [int(other_min + i * other_step) for i in range(other_count)]
+                
+                for pos in other_positions:
+                    task = ExtractionTask(
+                        task_id=str(uuid.uuid4()),
+                        type=other_type,
+                        number=pos,
+                        depth_range=[depth_start, depth_end],
+                        priority='medium'
+                    )
+                    tasks.append(task)
+            
+            # Return early if we found representative pattern
+            if tasks:
+                logger.info(f"Parsed {len(tasks)} tasks from representative pattern")
+                return tasks
+
         # Pattern: "every Nth inline from X to Y" (must check BEFORE general inline pattern)
         if 'every' in instruction.lower() and 'inline' in instruction.lower() and len(numbers) >= 3:
             spacing = numbers[0]
@@ -484,6 +547,16 @@ class SeismicAgentManager:
             )
         else:
             raise ValueError(f"Unknown task type: {task.type}")
+        
+        # Check if the extraction returned an error
+        if isinstance(result, dict) and "error" in result:
+            error_msg = result.get("error", "Unknown error")
+            details = result.get("details", "")
+            raise RuntimeError(f"Extraction failed: {error_msg}. {details}")
+        
+        # Verify we got image data
+        if isinstance(result, dict) and "image_data" not in result:
+            raise RuntimeError(f"Extraction returned no image data for {task.type} {task.number}")
         
         return result
     

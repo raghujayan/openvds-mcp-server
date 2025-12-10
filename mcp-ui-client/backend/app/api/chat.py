@@ -198,8 +198,8 @@ Always provide context about what you're doing and explain the seismic data you 
                 iteration = 0
 
                 # Track images and metadata from tool results to include in final response
-                tool_result_images: List[Dict[str, Any]] = []
-                tool_result_metadata: List[Dict[str, Any]] = []  # Store metadata text blocks
+                # Use a single list to preserve interleaved order (image, metadata, image, metadata...)
+                tool_result_content: List[Dict[str, Any]] = []  # Preserves original order
 
                 # Track tool outputs for validation
                 all_tool_outputs: Dict[str, Any] = {}
@@ -229,10 +229,12 @@ Always provide context about what you're doing and explain the seismic data you 
                             # If this is the final iteration (no tool calls), process images and validation
                             if not has_tool_calls:
                                 # Append images and metadata from tool results
-                                if tool_result_images:
-                                    logger.info(f"Appending {len(tool_result_images)} images and {len(tool_result_metadata)} metadata blocks to final response")
-                                    # Append metadata first (so it appears before images for easier parsing)
-                                    content = list(content) + tool_result_metadata + tool_result_images
+                                # Preserving original interleaved order (image, metadata, image, metadata...)
+                                if tool_result_content:
+                                    image_count = sum(1 for b in tool_result_content if b.get('type') == 'image')
+                                    metadata_count = sum(1 for b in tool_result_content if b.get('type') == 'text')
+                                    logger.info(f"Appending {image_count} images and {metadata_count} metadata blocks to final response (interleaved)")
+                                    content = list(content) + tool_result_content
 
                                 # Run validation and append footer to message content
                                 response_text = ""
@@ -391,12 +393,12 @@ Always provide context about what you're doing and explain the seismic data you 
                                     if isinstance(result_content, list):
                                         logger.info(f"Sending {len(result_content)} content blocks to Claude: {[b.get('type') for b in result_content if isinstance(b, dict)]}")
                                         # Store images and IMAGE metadata for final response
-                                        # Only store metadata that has inline_number, crossline_number, or time_value
-                                        # This excludes general survey info (get_survey_info) which is too verbose
+                                        # IMPORTANT: Preserve original order (image, metadata, image, metadata...)
+                                        # This ordering is critical for frontend metadata parsing
                                         for block in result_content:
                                             if isinstance(block, dict):
                                                 if block.get('type') == 'image':
-                                                    tool_result_images.append(block)
+                                                    tool_result_content.append(block)
                                                 elif block.get('type') == 'text':
                                                     # Check if this is IMAGE metadata (has slice number), not general survey info
                                                     text = block.get('text', '')
@@ -405,7 +407,7 @@ Always provide context about what you're doing and explain the seismic data you 
                                                         # This ensures we get metadata for extracted slices, not survey info
                                                         has_slice_id = '"inline_number"' in text or '"crossline_number"' in text or '"time_value"' in text
                                                         if has_slice_id:
-                                                            tool_result_metadata.append(block)
+                                                            tool_result_content.append(block)
                                                             logger.info(f"Storing slice metadata for final response: {text[:100]}...")
                                     else:
                                         logger.info(f"Sending text result to Claude: {result_content[:100]}...")
