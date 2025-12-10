@@ -1,17 +1,22 @@
-/**
- * ChatPage - Main chat interface for VDS Explorer
- */
-
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Box } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ScaleOutConfig } from '../components';
+import { CollapsibleToolCall, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
+import { ScaleOutConfig } from '../components/ScaleOutConfig';
+import { VisualizationPanel } from '../components/VisualizationPanel';
+import { SliceData } from '../components/3d/SeismicCanvas';
+import { SurveyBounds } from '../components/3d/SliceControls';
+
+// API base URL
+const API_BASE = 'http://localhost:8000';
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
+  // Render ChatPage (silent)
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [currentResponse, setCurrentResponse] = useState('');
@@ -19,20 +24,906 @@ export default function ChatPage() {
   const [responseStartTime, setResponseStartTime] = useState<number | null>(null);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [isStatusPanelOpen, setIsStatusPanelOpen] = useState(false);
+  const [isVizPanelOpen, setIsVizPanelOpen] = useState(false);
+  const [activeSlices, setActiveSlices] = useState<SliceData[]>([]);
+
+  // Interactive slice navigation state
+  const [surveyBounds, setSurveyBounds] = useState<SurveyBounds | null>(null);
+  const [isLoadingSlice, setIsLoadingSlice] = useState(false);
+  const [activeSliceType, setActiveSliceType] = useState<'inline' | 'crossline' | 'time' | null>(null);
+  const [currentSurveyId, setCurrentSurveyId] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const lastScrolledMessageId = useRef<string | null>(null);
+  const sliceExtractionAbortController = useRef<AbortController | null>(null);
+  const sliceExtractionTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSlicesRef = useRef<SliceData[]>([]); // Keep ref in sync with state
 
-  const scrollToNewMessage = () => {
-    // Scroll to show the start of the last message at the top of viewport
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
+  // Process messages to extract 3D slices
+  // CRITICAL: This useEffect should NOT run if we have interactive slices and messages haven't changed
   useEffect(() => {
-    scrollToNewMessage();
-  }, [messages, currentResponse]);
+    const slices: SliceData[] = [];
+
+    messages.forEach(msg => {
+      if (msg.role !== 'assistant') return;
+      if (!Array.isArray(msg.content)) {
+        console.log('[DEBUG] Message content is not array:', { msgId: msg.id, contentType: typeof msg.content });
+        return;
+      }
+      
+      console.log('[DEBUG] Processing message for slices:', {
+        msgId: msg.id,
+        contentLength: msg.content.length,
+        contentTypes: msg.content.map((b: any) => b.type),
+        imageBlocks: msg.content.filter((b: any) => b.type === 'image').length
+      });
+
+      // Look for image blocks and corresponding metadata
+      for (let i = 0; i < msg.content.length; i++) {
+        const block = msg.content[i];
+
+        if (block.type === 'image') {
+          const imgBlock = block as ImageContent;
+          // Try to find metadata - search forward, backward, and entire message
+          let metadata: any = null;
+
+          // Helper function to try parsing JSON from a text block
+          const tryParseMetadata = (text: string): any => {
+            if (!text || typeof text !== 'string') return null;
+            
+            // Skip non-JSON text
+            const trimmed = text.trim();
+            if (!trimmed.startsWith('{')) return null;
+
+            try {
+              // Extract just the JSON object (handle trailing content after JSON)
+              let braceCount = 0;
+              let jsonEndIndex = -1;
+              for (let j = 0; j < text.length; j++) {
+                if (text[j] === '{') braceCount++;
+                if (text[j] === '}') {
+                  braceCount--;
+                  if (braceCount === 0) {
+                    jsonEndIndex = j + 1;
+                    break;
+                  }
+                }
+              }
+
+              const jsonText = jsonEndIndex > 0 ? text.substring(0, jsonEndIndex) : text;
+              
+              // Sanitize NaN/Infinity for JS JSON.parse
+              const sanitizedText = jsonText
+                .replace(/\bNaN\b/g, 'null')
+                .replace(/\bInfinity\b/g, 'null')
+                .replace(/-Infinity\b/g, 'null');
+
+              const parsed = JSON.parse(sanitizedText);
+              
+              // Check if this looks like our metadata
+              if (parsed && (parsed.survey_id || parsed.inline_number || parsed.crossline_number || parsed.time_value)) {
+                return parsed;
+              }
+            } catch (e) {
+              // Not valid JSON or not our metadata format
+            }
+            return null;
+          };
+
+          // Strategy 1: Search forward (next few blocks)
+          for (let offset = 1; offset <= 3; offset++) {
+            if (i + offset < msg.content.length) {
+              const nextBlock = msg.content[i + offset];
+              // Scanning for metadata (silent)
+
+              if (nextBlock.type === 'text') {
+                const text = (nextBlock as TextContent).text;
+                metadata = tryParseMetadata(text);
+                if (metadata) {
+                  // Metadata found (silent)
+                  break;
+                }
+              }
+            }
+          }
+
+          // Strategy 2: If not found forward, search backward
+          if (!metadata) {
+            for (let offset = 1; offset <= 3; offset++) {
+              if (i - offset >= 0) {
+                const prevBlock = msg.content[i - offset];
+                console.log(`Scanning backward offset ${offset} for image at ${i}: type=${prevBlock.type}`);
+
+                if (prevBlock.type === 'text') {
+                  const text = (prevBlock as TextContent).text;
+                  metadata = tryParseMetadata(text);
+                  if (metadata) {
+                    // Metadata found (silent)
+                    break;
+                  }
+                }
+              }
+            }
+          }
+
+          // Strategy 3: Search entire message for any metadata (fallback)
+          if (!metadata) {
+            console.log('[DEBUG] Searching entire message for metadata...', {
+              imageIndex: i,
+              contentLength: msg.content.length,
+              contentTypes: msg.content.map((b: any, idx: number) => ({ idx, type: b.type }))
+            });
+            for (let j = 0; j < msg.content.length; j++) {
+              if (j === i) continue; // Skip the image block itself
+              const otherBlock = msg.content[j];
+              console.log(`[DEBUG] Checking block ${j}: type=${otherBlock.type}`);
+              if (otherBlock.type === 'text') {
+                const text = (otherBlock as TextContent).text;
+                console.log(`[DEBUG] Text block ${j} length: ${text.length}, starts with {?: ${text.trim().startsWith('{')}, preview: ${text.substring(0, 200)}`);
+                metadata = tryParseMetadata(text);
+                if (metadata) {
+                  console.log(`[DEBUG] ✓ Found metadata in text block ${j}`, metadata);
+                  break;
+                } else {
+                  console.log(`[DEBUG] ✗ Failed to parse metadata from text block ${j}`);
+                }
+              } else if (otherBlock.type === 'tool_result') {
+                // Check tool_result content for metadata
+                const toolResult = otherBlock as ToolResultContent;
+                console.log(`[DEBUG] Checking tool_result block ${j}, content type: ${Array.isArray(toolResult.content) ? 'array' : typeof toolResult.content}`);
+                if (Array.isArray(toolResult.content)) {
+                  for (const item of toolResult.content) {
+                    if (item.type === 'text' && typeof item.text === 'string') {
+                      console.log(`[DEBUG] Checking tool_result text item, length: ${item.text.length}`);
+                      metadata = tryParseMetadata(item.text);
+                      if (metadata) {
+                        console.log(`[DEBUG] ✓ Found metadata in tool_result block ${j}`, metadata);
+                        break;
+                      }
+                    }
+                  }
+                } else if (typeof toolResult.content === 'string') {
+                  console.log(`[DEBUG] Checking tool_result string content, length: ${toolResult.content.length}`);
+                  metadata = tryParseMetadata(toolResult.content);
+                  if (metadata) {
+                    console.log(`[DEBUG] ✓ Found metadata in tool_result string`, metadata);
+                    break;
+                  }
+                }
+                if (metadata) break;
+              }
+            }
+          }
+
+          if (metadata) {
+            // Map seismic coordinates to 3D world
+            // Volve Survey Center Approximation:
+            let position: [number, number, number] = [0, 0, 0];
+            let rotation: [number, number, number] = [0, 0, 0];
+            let dimensions: [number, number] = [500, 500]; // Default size
+
+            let sliceType: 'inline' | 'crossline' | 'time' | undefined;
+            let sliceValue: number | undefined;
+
+            // Determine slice type first
+            if (metadata.inline_number) {
+              sliceType = 'inline';
+              sliceValue = metadata.inline_number;
+            } else if (metadata.crossline_number) {
+              sliceType = 'crossline';
+              sliceValue = metadata.crossline_number;
+            } else if (metadata.time_value) {
+              sliceType = 'time';
+              sliceValue = metadata.time_value;
+            }
+
+            // Extract ranges from metadata (these come from the VDS extraction)
+            const metaInlineRange = metadata.inline_range && Array.isArray(metadata.inline_range) && metadata.inline_range.length >= 2 
+              ? metadata.inline_range : null;
+            const metaCrosslineRange = metadata.crossline_range && Array.isArray(metadata.crossline_range) && metadata.crossline_range.length >= 2 
+              ? metadata.crossline_range : null;
+            const metaTimeRange = metadata.time_range && Array.isArray(metadata.time_range) && metadata.time_range.length >= 2 
+              ? metadata.time_range 
+              : (metadata.sample_range && Array.isArray(metadata.sample_range) && metadata.sample_range.length >= 2 ? metadata.sample_range : null);
+            
+            // Calculate center points - PRIORITY: metadata ranges > surveyBounds > slice value itself
+            let inlineCenter = metaInlineRange 
+              ? (metaInlineRange[0] + metaInlineRange[1]) / 2 
+              : (surveyBounds ? (surveyBounds.inline.min + surveyBounds.inline.max) / 2 : (metadata.inline_number || 0));
+            
+            let crosslineCenter = metaCrosslineRange 
+              ? (metaCrosslineRange[0] + metaCrosslineRange[1]) / 2 
+              : (surveyBounds ? (surveyBounds.crossline.min + surveyBounds.crossline.max) / 2 : (metadata.crossline_number || 0));
+            
+            let timeCenter = metaTimeRange 
+              ? (metaTimeRange[0] + metaTimeRange[1]) / 2 
+              : (surveyBounds ? (surveyBounds.time.min + surveyBounds.time.max) / 2 : (metadata.time_value || 0));
+
+            // Calculate dimensions from metadata ranges, surveyBounds, or defaults
+            const inlineSpan = metaInlineRange ? metaInlineRange[1] - metaInlineRange[0] 
+              : (surveyBounds ? surveyBounds.inline.max - surveyBounds.inline.min : 500);
+            const crosslineSpan = metaCrosslineRange ? metaCrosslineRange[1] - metaCrosslineRange[0] 
+              : (surveyBounds ? surveyBounds.crossline.max - surveyBounds.crossline.min : 500);
+            const rawTimeSpan = metaTimeRange ? metaTimeRange[1] - metaTimeRange[0] 
+              : (surveyBounds ? surveyBounds.time.max - surveyBounds.time.min : 500);
+
+            // Scale time/depth axis to be more proportional to inline/crossline
+            // Without this, time (0-9000ms) would dominate inline/crossline (640, 440)
+            // This makes vertical slices look more natural instead of extremely tall/thin
+            const TIME_SCALE = 0.1; // Scale time axis to 10% - makes 9000 become 900
+            const timeSpan = rawTimeSpan * TIME_SCALE;
+
+            // Calculate world dimensions based on slice type
+            if (sliceType === 'inline') {
+              dimensions = [crosslineSpan, timeSpan]; // timeSpan already scaled
+            } else if (sliceType === 'crossline') {
+              dimensions = [inlineSpan, timeSpan]; // timeSpan already scaled
+            } else if (sliceType === 'time') {
+              dimensions = [inlineSpan, crosslineSpan]; // No time involved
+            }
+
+            console.log('[DEBUG] Slice creation:', {
+              sliceType,
+              sliceValue: metadata.inline_number || metadata.crossline_number || metadata.time_value,
+              inlineSpan, crosslineSpan, rawTimeSpan, timeSpan,
+              dimensions
+            });
+
+            if (metadata.inline_number) {
+              // Inline slice - position relative to center
+              position = [metadata.inline_number - inlineCenter, 0, 0];
+              rotation = [0, Math.PI / 2, 0]; // Rotate 90 deg around Y
+              sliceType = 'inline';
+              sliceValue = metadata.inline_number;
+            } else if (metadata.crossline_number) {
+              // Crossline slice - position relative to center
+              position = [0, 0, metadata.crossline_number - crosslineCenter];
+              rotation = [0, 0, 0]; // Facing Z
+              sliceType = 'crossline';
+              sliceValue = metadata.crossline_number;
+            } else if (metadata.time_value) {
+              // Time slice - position relative to center
+              // Apply same TIME_SCALE to position for consistency
+              // Y is negative because depth/time increases downward
+              position = [0, -(metadata.time_value - timeCenter) * TIME_SCALE, 0];
+              rotation = [-Math.PI / 2, 0, 0]; // Rotate to lay flat
+              sliceType = 'time';
+              sliceValue = metadata.time_value;
+            }
+
+            // Adding slice (silent)
+            slices.push({
+              id: `slice-${msg.id}-${i}`,
+              imageUrl: `data:${imgBlock.source.media_type};base64,${imgBlock.source.data}`,
+              position,
+              rotation,
+              dimensions,
+              sliceType,
+              sliceValue
+            });
+          } else {
+            // Image block found but no metadata available - skipping (this is normal for non-seismic images)
+            // DON'T add slices without metadata - they cause issues and can't be properly positioned
+            // Only add slices if we can determine their type and position
+          }
+        }
+      }
+    });
+
+    // Only update if slices have changed (compare IDs)
+    // Use ref to get latest state (avoid stale closure from useEffect dependency)
+    const currentActiveSlices = activeSlicesRef.current.length > 0 ? activeSlicesRef.current : activeSlices;
+    
+    // Check if we have interactive slices that should be preserved
+    const interactiveSlices = currentActiveSlices.filter(s => s.id.startsWith('interactive-'));
+    const interactiveTypes = new Set(interactiveSlices.map(s => s.sliceType).filter(Boolean));
+    
+    // SIMPLE RULE: If interactive slices exist, KEEP THEM and only add non-conflicting chat slices
+    if (interactiveSlices.length > 0) {
+      // Filter chat slices to only keep those that DON'T conflict with interactive slices
+      const nonConflictingChatSlices = slices.filter(s => 
+        s.sliceType && !interactiveTypes.has(s.sliceType)
+      );
+      
+      // Merge: interactive slices + non-conflicting chat slices
+      const mergedSlices = [...interactiveSlices, ...nonConflictingChatSlices];
+      
+      // Only update if the merged result is different from current
+      const mergedIds = mergedSlices.map(s => s.id).sort().join(',');
+      const currentIds = currentActiveSlices.map(s => s.id).sort().join(',');
+      
+      if (mergedIds !== currentIds) {
+        console.log(`[Slice Merge] Interactive: ${interactiveSlices.length}, Non-conflicting chat: ${nonConflictingChatSlices.length}`);
+        setActiveSlices(mergedSlices);
+        activeSlicesRef.current = mergedSlices;
+      }
+      return; // Done - interactive slices take precedence
+    }
+    
+    // No interactive slices - use chat slices directly
+    const newIds = slices.map(s => s.id).sort().join(',');
+    const oldIds = currentActiveSlices.map(s => s.id).sort().join(',');
+    const shouldUpdate = newIds !== oldIds;
+    
+    if (shouldUpdate) {
+      // No interactive slices exist - simply use chat slices
+      console.log(`[Slice Update] Setting ${slices.length} chat slices`);
+      setActiveSlices(slices);
+      activeSlicesRef.current = slices;
+      
+      // Auto-open viz panel if new slices appear
+      if (slices.length > 0 && !isVizPanelOpen) {
+        setIsVizPanelOpen(true);
+      }
+
+      // Extract survey ID and bounds from slice metadata for interactive navigation
+      if (slices.length > 0) {
+        // Extract slice values from the newly parsed slices
+        const sliceValues = extractSliceValues(slices);
+        
+        // Try to extract bounds from slice metadata (if available)
+        type ExtractedBounds = {
+          inline_range?: number[];
+          crossline_range?: number[];
+          time_range?: number[];
+          sample_interval?: number;
+          vertical_domain?: string;
+        };
+        let extractedBounds: ExtractedBounds | null = null;
+        
+        // Search messages for metadata with bounds information
+        for (const msg of messages) {
+          if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+          for (const block of msg.content) {
+            if (block.type === 'text') {
+              const text = (block as TextContent).text;
+              try {
+                // Try to parse as JSON
+                if (text.trim().startsWith('{')) {
+                  const braceCount = text.split('{').length - text.split('}').length;
+                  if (braceCount === 0) {
+                    const parsed = JSON.parse(text);
+                    // Check if this has bounds information
+                    if (parsed.inline_range || parsed.crossline_range || parsed.dimensions) {
+                      extractedBounds = {
+                        inline_range: parsed.inline_range || (parsed.dimensions ? [parsed.dimensions.inline_min || 0, parsed.dimensions.inline_max || 100] : undefined),
+                        crossline_range: parsed.crossline_range || (parsed.dimensions ? [parsed.dimensions.crossline_min || 0, parsed.dimensions.crossline_max || 100] : undefined),
+                        time_range: parsed.time_range || parsed.sample_range || (parsed.dimensions ? [parsed.dimensions.sample_min || 0, parsed.dimensions.sample_max || 1000] : undefined),
+                        sample_interval: parsed.sample_interval || parsed.dimensions?.sample_interval || 4,
+                        vertical_domain: parsed.vertical_domain || parsed.dimensions?.vertical_domain || 'time'
+                      };
+                      console.log('Found bounds in slice metadata:', extractedBounds);
+                      break;
+                    }
+                  }
+                }
+              } catch (e) {
+                // Not JSON or parse error, continue
+              }
+            }
+            if (extractedBounds) break;
+          }
+          if (extractedBounds) break;
+        }
+        
+        let foundSurveyId: string | null = null;
+        
+        // Strategy 1: Extract survey_id from tool_use blocks (most reliable)
+        for (const msg of messages) {
+          if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+          for (const block of msg.content) {
+            if (block.type === 'tool_use') {
+              const toolBlock = block as ToolUseContent;
+              // Check if this is an extraction tool
+              if (toolBlock.name && (
+                toolBlock.name.includes('extract_inline') || 
+                toolBlock.name.includes('extract_crossline') || 
+                toolBlock.name.includes('extract_timeslice')
+              )) {
+                const surveyId = toolBlock.input?.survey_id;
+                if (surveyId && typeof surveyId === 'string') {
+                  foundSurveyId = surveyId;
+                  console.log('Found survey_id from tool_use:', surveyId);
+                  break;
+                }
+              }
+            }
+          }
+          if (foundSurveyId) break;
+        }
+        
+        // Strategy 2: Extract from text blocks (JSON metadata)
+        if (!foundSurveyId) {
+          for (const msg of messages) {
+            if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+            for (const block of msg.content) {
+              if (block.type === 'text') {
+                const text = (block as TextContent).text;
+                if (text.includes('"survey_id"')) {
+                  try {
+                    const match = text.match(/"survey_id"\s*:\s*"([^"]+)"/);
+                    if (match && match[1]) {
+                      foundSurveyId = match[1];
+                      console.log('Found survey_id from text block:', foundSurveyId);
+                      break;
+                    }
+                  } catch (e) {
+                    // ignore
+                  }
+                }
+              }
+            }
+            if (foundSurveyId) break;
+          }
+        }
+        
+        // If we found bounds in metadata, use them directly
+        if (extractedBounds && extractedBounds.inline_range && extractedBounds.crossline_range && extractedBounds.time_range) {
+          console.log('Using bounds from slice metadata');
+          const bounds: SurveyBounds = {
+            surveyId: foundSurveyId || 'unknown',
+            inline: {
+              min: extractedBounds.inline_range[0],
+              max: extractedBounds.inline_range[1],
+              current: sliceValues.inline ?? Math.floor((extractedBounds.inline_range[0] + extractedBounds.inline_range[1]) / 2),
+              step: 1
+            },
+            crossline: {
+              min: extractedBounds.crossline_range[0],
+              max: extractedBounds.crossline_range[1],
+              current: sliceValues.crossline ?? Math.floor((extractedBounds.crossline_range[0] + extractedBounds.crossline_range[1]) / 2),
+              step: 1
+            },
+            time: {
+              min: extractedBounds.time_range[0],
+              max: extractedBounds.time_range[1],
+              current: sliceValues.time ?? Math.floor((extractedBounds.time_range[0] + extractedBounds.time_range[1]) / 2),
+              step: extractedBounds.sample_interval || 4
+            },
+            timeUnit: (extractedBounds.vertical_domain || 'time').toLowerCase() === 'depth' ? 'm' : 'ms'
+          };
+          setSurveyBounds(bounds);
+          if (foundSurveyId && foundSurveyId !== currentSurveyId) {
+            setCurrentSurveyId(foundSurveyId);
+          }
+        }
+        // If we found a survey ID but no bounds in metadata, fetch from API
+        else if (foundSurveyId) {
+          if (foundSurveyId !== currentSurveyId) {
+            console.log('Setting survey ID:', foundSurveyId);
+            setCurrentSurveyId(foundSurveyId);
+            // Fetch survey bounds for slider controls with actual slice values
+            fetchSurveyBounds(foundSurveyId, sliceValues);
+          } else if (surveyBounds) {
+            // Survey ID already set, but update bounds with new slice values
+            console.log('Updating survey bounds with new slice values:', sliceValues);
+            setSurveyBounds(prev => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                inline: sliceValues.inline !== undefined ? { ...prev.inline, current: sliceValues.inline } : prev.inline,
+                crossline: sliceValues.crossline !== undefined ? { ...prev.crossline, current: sliceValues.crossline } : prev.crossline,
+                time: sliceValues.time !== undefined ? { ...prev.time, current: sliceValues.time } : prev.time,
+              };
+            });
+          }
+        } else {
+          console.warn('Could not extract survey_id from messages - slice controls may not work');
+        }
+      }
+    }
+  }, [messages]);
+  
+  // Keep ref in sync with state to avoid stale closure issues in useEffect
+  useEffect(() => {
+    activeSlicesRef.current = activeSlices;
+  }, [activeSlices]);
+
+  // Helper function to extract slice values from active slices
+  const extractSliceValues = useCallback((slices: SliceData[]): {
+    inline?: number;
+    crossline?: number;
+    time?: number;
+  } => {
+    const values: { inline?: number; crossline?: number; time?: number } = {};
+    
+    // Find the most recent slice of each type (last one wins)
+    for (let i = slices.length - 1; i >= 0; i--) {
+      const slice = slices[i];
+      if (slice.sliceType && slice.sliceValue !== undefined) {
+        if (slice.sliceType === 'inline' && values.inline === undefined) {
+          values.inline = slice.sliceValue;
+        } else if (slice.sliceType === 'crossline' && values.crossline === undefined) {
+          values.crossline = slice.sliceValue;
+        } else if (slice.sliceType === 'time' && values.time === undefined) {
+          values.time = slice.sliceValue;
+        }
+      }
+    }
+    
+    return values;
+  }, []);
+
+  // Fetch survey bounds for interactive slice navigation
+  const fetchSurveyBounds = useCallback(async (surveyId: string, initialValues?: { inline?: number; crossline?: number; time?: number }) => {
+    try {
+      console.log('Fetching survey bounds for:', surveyId, 'with initial values:', initialValues);
+      const response = await fetch(`${API_BASE}/api/slices/bounds/${encodeURIComponent(surveyId)}`);
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`Failed to fetch survey bounds (${response.status}): ${errorText}`);
+        // Don't create fallback bounds - user wants actual metadata ranges
+        return;
+      }
+      const data = await response.json();
+      console.log('Survey bounds:', data);
+
+      // Convert to SurveyBounds format
+      // Use initial values if provided, otherwise use midpoints
+      const bounds: SurveyBounds = {
+        surveyId: data.survey_id,
+        inline: {
+          min: data.inline_min,
+          max: data.inline_max,
+          current: initialValues?.inline ?? Math.floor((data.inline_min + data.inline_max) / 2),
+          step: 1
+        },
+        crossline: {
+          min: data.crossline_min,
+          max: data.crossline_max,
+          current: initialValues?.crossline ?? Math.floor((data.crossline_min + data.crossline_max) / 2),
+          step: 1
+        },
+        time: {
+          min: data.time_min,
+          max: data.time_max,
+          current: initialValues?.time ?? Math.floor((data.time_min + data.time_max) / 2),
+          step: Math.max(1, Math.round(data.sample_interval))
+        },
+        timeUnit: data.time_unit as 'ms' | 'm'
+      };
+
+      setSurveyBounds(bounds);
+    } catch (error) {
+      console.error('Error fetching survey bounds:', error);
+      // Don't create fallback bounds - user wants actual metadata ranges
+    }
+  }, []);
+
+  // Handle interactive slice change from sliders
+  const handleSliceChange = useCallback(async (type: 'inline' | 'crossline' | 'time', value: number) => {
+    if (!currentSurveyId) {
+      console.warn('No survey ID for slice change');
+      return;
+    }
+
+    // Cancel any pending request
+    if (sliceExtractionAbortController.current) {
+      sliceExtractionAbortController.current.abort();
+      sliceExtractionAbortController.current = null;
+    }
+
+    // Clear any pending debounce timeout
+    if (sliceExtractionTimeout.current) {
+      clearTimeout(sliceExtractionTimeout.current);
+      sliceExtractionTimeout.current = null;
+    }
+
+    // Debounce: wait 300ms before making the request
+    // This prevents rapid-fire requests when dragging the slider
+    return new Promise<void>((resolve) => {
+      sliceExtractionTimeout.current = setTimeout(async () => {
+        console.log(`Slice change: ${type} = ${value} for ${currentSurveyId}`);
+        setIsLoadingSlice(true);
+        setActiveSliceType(type);
+
+        // Create new AbortController for this request
+        const abortController = new AbortController();
+        sliceExtractionAbortController.current = abortController;
+
+        try {
+          const response = await fetch(`${API_BASE}/api/slices/extract`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              survey_id: currentSurveyId,
+              slice_type: type,
+              value: value,
+              colormap: 'seismic'
+            }),
+            signal: abortController.signal
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP error: ${response.status}`);
+          }
+
+          const data = await response.json();
+
+          if (!data.success) {
+            console.error('Slice extraction failed:', data.error);
+            setIsLoadingSlice(false);
+            resolve();
+            return;
+          }
+
+      console.log('Slice extracted:', data.cached ? 'from cache' : 'fresh', data.metadata);
+
+      // Update the survey bounds with current value
+      if (surveyBounds) {
+        setSurveyBounds({
+          ...surveyBounds,
+          [type]: {
+            ...surveyBounds[type],
+            current: value
+          }
+        });
+      }
+
+      // Create new slice data
+      // Use actual survey bounds to center slices correctly on axes
+      let position: [number, number, number] = [0, 0, 0];
+      let rotation: [number, number, number] = [0, 0, 0];
+      let dimensions: [number, number] = [500, 500];
+
+      // Scale time/depth axis to be proportional to inline/crossline
+      // This makes vertical slices look natural instead of extremely tall/thin
+      const TIME_SCALE = 0.1; // Same as in slice creation from chat messages
+
+      // Calculate world dimensions from survey bounds
+      if (surveyBounds) {
+        const inlineSpan = surveyBounds.inline.max - surveyBounds.inline.min;
+        const crosslineSpan = surveyBounds.crossline.max - surveyBounds.crossline.min;
+        const timeSpan = (surveyBounds.time.max - surveyBounds.time.min) * TIME_SCALE; // Scale time
+
+        if (type === 'inline') {
+          dimensions = [crosslineSpan, timeSpan];
+        } else if (type === 'crossline') {
+          dimensions = [inlineSpan, timeSpan];
+        } else if (type === 'time') {
+          dimensions = [inlineSpan, crosslineSpan]; // No time involved
+        }
+      } else {
+        console.warn(`[Interactive Slice] No surveyBounds available for ${type} slice - using default dimensions`);
+        dimensions = [500, 500];
+      }
+
+      // Calculate center points and positions
+      if (surveyBounds) {
+        const inlineCenter = (surveyBounds.inline.min + surveyBounds.inline.max) / 2;
+        const crosslineCenter = (surveyBounds.crossline.min + surveyBounds.crossline.max) / 2;
+        const timeCenter = (surveyBounds.time.min + surveyBounds.time.max) / 2;
+
+        if (type === 'inline') {
+          position = [value - inlineCenter, 0, 0];
+          rotation = [0, Math.PI / 2, 0];
+        } else if (type === 'crossline') {
+          position = [0, 0, value - crosslineCenter];
+          rotation = [0, 0, 0];
+        } else if (type === 'time') {
+          // Apply TIME_SCALE to position for consistency with dimensions
+          position = [0, -(value - timeCenter) * TIME_SCALE, 0];
+          rotation = [-Math.PI / 2, 0, 0];
+        }
+      } else {
+        // Fallback if no survey bounds
+        if (type === 'inline') {
+          position = [value, 0, 0];
+          rotation = [0, Math.PI / 2, 0];
+        } else if (type === 'crossline') {
+          position = [0, 0, value];
+          rotation = [0, 0, 0];
+        } else if (type === 'time') {
+          position = [0, -value * TIME_SCALE, 0];
+          rotation = [-Math.PI / 2, 0, 0];
+        }
+      }
+
+      const newSlice: SliceData = {
+        id: `interactive-${type}-${value}-${Date.now()}`, // Add timestamp to force re-render
+        imageUrl: `data:${data.media_type};base64,${data.image}`,
+        position,
+        rotation,
+        dimensions,
+        sliceType: type,
+        sliceValue: value
+      };
+
+      // Creating new interactive slice (silent)
+
+      // Replace ALL slices of this specific type (both chat and interactive)
+      // This ensures only one slice of each type exists at a time
+      // Also update dimensions of other slices if surveyBounds is available (fixes stale dimensions)
+      setActiveSlices(prev => {
+        // Updating slices (silent)
+        
+        // Remove ALL slices of this type - be aggressive to prevent duplicates
+        const filtered = prev.filter(s => {
+          // Remove if explicit type matches (regardless of whether it's chat or interactive)
+          if (s.sliceType === type) {
+            // Removing slice (silent)
+            return false;
+          }
+          
+          // Keep slices of different types
+          if (s.sliceType && s.sliceType !== type) {
+            return true;
+          }
+          
+          // If no explicit type, try to infer from rotation/position to be safe
+          // But log warning - this shouldn't happen if metadata parsing worked
+          // Keeping slice without type (silent)
+          return true;
+        });
+        
+        // Update dimensions of remaining slices if surveyBounds is available
+        // This fixes stale dimensions (e.g., time slice created before surveyBounds was available)
+        const updatedFiltered = filtered.map(slice => {
+          if (!surveyBounds || !slice.sliceType) return slice;
+          
+          // Recalculate dimensions from surveyBounds to ensure they're correct
+          let newDimensions: [number, number] = slice.dimensions;
+          if (slice.sliceType === 'inline') {
+            const crosslineSpan = surveyBounds.crossline.max - surveyBounds.crossline.min;
+            const timeSpan = surveyBounds.time.max - surveyBounds.time.min;
+            newDimensions = [crosslineSpan, timeSpan];
+          } else if (slice.sliceType === 'crossline') {
+            const inlineSpan = surveyBounds.inline.max - surveyBounds.inline.min;
+            const timeSpan = surveyBounds.time.max - surveyBounds.time.min;
+            newDimensions = [inlineSpan, timeSpan];
+          } else if (slice.sliceType === 'time') {
+            const inlineSpan = surveyBounds.inline.max - surveyBounds.inline.min;
+            const crosslineSpan = surveyBounds.crossline.max - surveyBounds.crossline.min;
+            newDimensions = [inlineSpan, crosslineSpan];
+          }
+          
+          // Only update if dimensions changed (avoid unnecessary re-renders)
+          if (newDimensions[0] !== slice.dimensions[0] || newDimensions[1] !== slice.dimensions[1]) {
+            // Updating slice dimensions (silent)
+            return { ...slice, dimensions: newDimensions };
+          }
+          
+          return slice;
+        });
+        
+        const result = [...updatedFiltered, newSlice];
+        
+        // Verify we only have one slice of this type
+        const slicesOfThisType = result.filter(s => s.sliceType === type);
+        if (slicesOfThisType.length > 1) {
+          console.error(`[Slice Update] ERROR: Found ${slicesOfThisType.length} ${type} slices after update!`, slicesOfThisType.map(s => s.id));
+          // Force deduplication - keep only the newest one
+          const newestSlice = slicesOfThisType[slicesOfThisType.length - 1];
+          const deduplicatedResult = result.filter(s => s.sliceType !== type || s.id === newestSlice.id);
+          // Forced deduplication (silent)
+          activeSlicesRef.current = deduplicatedResult;
+          return deduplicatedResult;
+        }
+        
+        // CRITICAL: Update ref IMMEDIATELY and SYNCHRONOUSLY before React state update
+        // This ensures useEffect sees the latest state when it runs
+        activeSlicesRef.current = result;
+        
+        return result;
+      });
+
+        // Clear abort controller after successful completion
+        if (sliceExtractionAbortController.current === abortController) {
+          sliceExtractionAbortController.current = null;
+        }
+        setIsLoadingSlice(false);
+        setActiveSliceType(null);
+        resolve();
+
+        } catch (error: any) {
+          // Ignore abort errors (request was cancelled)
+          if (error.name === 'AbortError') {
+            console.log('Slice extraction cancelled');
+            resolve();
+            return;
+          }
+          console.error('Slice extraction error:', error);
+          setIsLoadingSlice(false);
+          setActiveSliceType(null);
+          resolve();
+        }
+      }, 300); // 300ms debounce delay
+    });
+  }, [currentSurveyId, surveyBounds]);
+
+  // Sync surveyBounds current values with actual displayed slices
+  useEffect(() => {
+    if (activeSlices.length > 0 && surveyBounds) {
+      const sliceValues = extractSliceValues(activeSlices);
+      let needsUpdate = false;
+      
+      const updatedBounds: SurveyBounds = { ...surveyBounds };
+      
+      if (sliceValues.inline !== undefined && surveyBounds.inline.current !== sliceValues.inline) {
+        updatedBounds.inline = { ...surveyBounds.inline, current: sliceValues.inline };
+        needsUpdate = true;
+        // Syncing inline slider (silent)
+      }
+      
+      if (sliceValues.crossline !== undefined && surveyBounds.crossline.current !== sliceValues.crossline) {
+        updatedBounds.crossline = { ...surveyBounds.crossline, current: sliceValues.crossline };
+        needsUpdate = true;
+        // Syncing crossline slider (silent)
+      }
+      
+      if (sliceValues.time !== undefined && surveyBounds.time.current !== sliceValues.time) {
+        updatedBounds.time = { ...surveyBounds.time, current: sliceValues.time };
+        needsUpdate = true;
+        // Syncing time slider (silent)
+      }
+      
+      if (needsUpdate) {
+        // Updating survey bounds (silent)
+        setSurveyBounds(updatedBounds);
+      }
+    }
+  }, [activeSlices, surveyBounds, extractSliceValues]);
+
+  // Auto-scroll logic
+  useEffect(() => {
+    if (messages.length === 0) return;
+
+    const lastMessage = messages[messages.length - 1];
+
+    // Only scroll if we haven't scrolled for this message yet
+    if (lastMessage.id !== lastScrolledMessageId.current) {
+      // Auto-scroll trigger (silent)
+      lastScrolledMessageId.current = lastMessage.id;
+
+      // Use setTimeout to ensure DOM is fully updated
+      setTimeout(() => {
+        if (!scrollContainerRef.current) {
+          console.warn('Scroll container ref is null!');
+          return;
+        }
+
+        if (lastMessage.role === 'user') {
+          // Scrolling to bottom (silent)
+          scrollContainerRef.current.scrollTo({
+            top: scrollContainerRef.current.scrollHeight,
+            behavior: 'smooth'
+          });
+        } else {
+          // Assistant message
+          const messageElement = document.getElementById(`msg-${lastMessage.id}`);
+          if (messageElement) {
+            // Scrolling to top (silent)
+
+            // Calculate target scroll position
+            // We want the message top to be at the top of the container (plus padding)
+            const containerRect = scrollContainerRef.current.getBoundingClientRect();
+            const messageRect = messageElement.getBoundingClientRect();
+
+            // Relative position from viewport top
+            // We want: newScrollTop = currentScrollTop + (messageTop - containerTop)
+            // But we need to use the CURRENT scrollTop from the ref
+            const currentScrollTop = scrollContainerRef.current.scrollTop;
+            const relativeTop = messageRect.top - containerRect.top;
+
+            // Target: scroll so that messageRect.top becomes containerRect.top + 20
+            const targetScrollTop = currentScrollTop + relativeTop - 24;
+
+            scrollContainerRef.current.scrollTo({
+              top: targetScrollTop,
+              behavior: 'smooth'
+            });
+          } else {
+            // Message element not found - skipping scroll (silent)
+          }
+        }
+      }, 100);
+    }
+  }, [messages]);
 
   // Timer effect for elapsed time
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
+    let interval: any | null = null;
 
     if (isLoading && responseStartTime) {
       interval = setInterval(() => {
@@ -97,26 +988,37 @@ export default function ChatPage() {
 
       let currentText = '';
       let assistantMessageId = '';
-      let assistantContent: ContentBlock[] = [];
 
       await sendMessage(apiMessages, (event) => {
-        console.log('Received event:', JSON.stringify(event));
+        // Received event (silent)
 
         // Parse nested claude_event if present
         if (event.event === 'claude_event' && event.data) {
           const claudeEvent = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-          console.log('Claude event type:', claudeEvent.type);
+          // Claude event (silent)
 
           if (claudeEvent.type === 'message_start') {
             assistantMessageId = claudeEvent.message?.id || Date.now().toString();
-            console.log('Message started:', assistantMessageId);
+            // Message started (silent)
           } else if (claudeEvent.type === 'content_block_delta' && claudeEvent.delta_type === 'text') {
             // Accumulate text silently (don't display incrementally)
             currentText += claudeEvent.text;
           } else if (claudeEvent.type === 'message_stop') {
             const messageContent = claudeEvent.message?.content || [];
-            assistantContent = messageContent;
-
+            
+            // DEBUG: Log message content to see if images are present
+            console.log('[DEBUG] message_stop - messageContent:', {
+              length: messageContent.length,
+              types: messageContent.map((b: any) => b.type),
+              hasImages: messageContent.some((b: any) => b.type === 'image'),
+              imageBlocks: messageContent.filter((b: any) => b.type === 'image').map((b: any) => ({
+                type: b.type,
+                hasSource: !!b.source,
+                mediaType: b.source?.media_type,
+                dataLength: b.source?.data?.length
+              }))
+            });
+            
             // Calculate elapsed time
             const endTime = Date.now();
             const timeTaken = startTime ? (endTime - startTime) / 1000 : 0;
@@ -133,6 +1035,12 @@ export default function ChatPage() {
                 time_taken: timeTaken,
               },
             };
+
+            console.log('[DEBUG] Setting message with content:', {
+              messageId: assistantMessage.id,
+              contentLength: assistantMessage.content.length,
+              contentTypes: Array.isArray(assistantMessage.content) ? assistantMessage.content.map((b: any) => b.type) : 'not array'
+            });
 
             setMessages((prev) => [...prev, assistantMessage]);
             setCurrentResponse('');
@@ -154,12 +1062,12 @@ export default function ChatPage() {
             prev.map((tc) => (tc.id === errorData.id ? { ...tc, status: 'error' } : tc))
           );
         } else if (event.event === 'done') {
-          console.log('Done event received');
+          // Done event (silent)
           setIsLoading(false);
         }
       });
 
-      console.log('sendMessage completed');
+      // sendMessage completed (silent)
     } catch (error) {
       console.error('Error sending message:', error);
       const errorMessage: Message = {
@@ -189,6 +1097,22 @@ export default function ChatPage() {
     return content.map((block, index) => {
       if (block.type === 'text') {
         const textBlock = block as TextContent;
+
+        // Check if this is a metadata block (JSON with slice info) - hide it from chat view
+        // These are used for 3D visualization, not meant to be displayed as text
+        const text = textBlock.text;
+        if (text.trim().startsWith('{')) {
+          // Hide slice metadata (has inline_number, crossline_number, or time_value)
+          if (text.includes('"inline_number"') || text.includes('"crossline_number"') || text.includes('"time_value"')) {
+            return null;
+          }
+          // Hide survey info metadata if it's adjacent to an image
+          if (index > 0 && content[index - 1].type === 'image') {
+            if (text.includes('"survey_id"')) {
+              return null;
+            }
+          }
+        }
 
         // Check if text contains validation report section
         const validationMarker = '## Validation Report';
@@ -229,9 +1153,24 @@ export default function ChatPage() {
         }
 
         // Regular markdown rendering for non-validation text
+        // Filter out image references that might be in the text (they're handled separately)
         return (
           <div key={index} className="prose prose-sm" style={{ maxWidth: 'none', marginLeft: 0, marginRight: 0 }}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <ReactMarkdown 
+              remarkPlugins={[remarkGfm]}
+              components={{
+                // Override image rendering to prevent broken image URLs
+                img: ({ src, alt }) => {
+                  // If src looks like a tool name or invalid URL, don't render it
+                  if (!src || src.startsWith('http') || src.startsWith('data:') || src.startsWith('/')) {
+                    return <img src={src} alt={alt} />;
+                  }
+                  // Skip invalid image references
+                  // Skipping invalid image reference (silent)
+                  return null;
+                }
+              }}
+            >
               {textBlock.text}
             </ReactMarkdown>
           </div>
@@ -360,26 +1299,27 @@ export default function ChatPage() {
   return (
     <>
       <style>{`
-        @keyframes shimmer {
-          0% {
-            background-position: -200% 0;
-          }
-          100% {
-            background-position: 200% 0;
-          }
+        @keyframes bounce {
+          0%, 100% { transform: translateY(0); }
+          50% { transform: translateY(-4px); }
         }
-        .processing-shimmer {
-          background: linear-gradient(
-            90deg,
-            #6b7280 0%,
-            #8b92a0 25%,
-            #9ca3af 50%,
-            #8b92a0 75%,
-            #6b7280 100%
-          );
-          background-size: 200% 100%;
-          animation: shimmer 2s ease-in-out infinite;
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
         }
+        @keyframes wave {
+          0%, 100% { transform: translateY(0); }
+          25% { transform: translateY(-3px); }
+          50% { transform: translateY(0); }
+          75% { transform: translateY(3px); }
+        }
+        .processing-dot {
+          display: inline-block;
+          animation: wave 1.2s ease-in-out infinite;
+        }
+        .processing-dot:nth-child(1) { animation-delay: 0s; }
+        .processing-dot:nth-child(2) { animation-delay: 0.2s; }
+        .processing-dot:nth-child(3) { animation-delay: 0.4s; }
       `}</style>
       <div style={{
         display: 'flex',
@@ -390,291 +1330,375 @@ export default function ChatPage() {
         overflow: 'hidden'
       }}>
         {/* Header - Bluware Dark Theme */}
-      <header
-        style={{
-          height: '64px',
-          backgroundColor: '#2c323a',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-          padding: '0 24px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexShrink: 0
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <img
-            src="/datahub-logo.png"
-            alt="Bluware DataHub"
-            className="object-contain"
-            style={{
-              width: '40px',
-              height: '40px',
-              filter: 'drop-shadow(1px 1px 2px rgba(0,0,0,0.5))'
-            }}
-          />
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <h1 style={{ color: '#cedfe7', fontSize: '18px', fontWeight: 'bold', margin: 0 }}>Bluware Subsurface Insights</h1>
-            <p style={{ color: '#9ca3af', fontSize: '10px', margin: 0 }}>Chat with your subsurface. Interpret Smarter.</p>
-          </div>
-        </div>
-
-        {/* Right side controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {/* VDS Profile Selector */}
-          <VDSProfileSelector />
-
-          {/* ScaleOut Config */}
-          <ScaleOutConfig />
-
-          {/* Status Button */}
-          <button
-          onClick={() => setIsStatusPanelOpen(true)}
+        <header
           style={{
-            padding: '8px 16px',
-            backgroundColor: '#3a4149',
-            border: '1px solid rgba(255, 255, 255, 0.2)',
-            borderRadius: '8px',
-            color: '#cedfe7',
-            fontSize: '14px',
-            cursor: 'pointer',
+            height: '88px',
+            backgroundColor: '#2c323a',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+            padding: '0 32px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            transition: 'all 0.2s'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#4a5259';
-            e.currentTarget.style.borderColor = '#cedfe7';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = '#3a4149';
-            e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
+            justifyContent: 'space-between',
+            flexShrink: 0
           }}
         >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M20 7h-9"></path>
-            <path d="M14 17H5"></path>
-            <circle cx="17" cy="17" r="3"></circle>
-            <circle cx="7" cy="7" r="3"></circle>
-          </svg>
-          System Status
-        </button>
-        </div>
-      </header>
-
-      {/* Messages */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        padding: '16px 24px'
-      }}>
-        <div style={{ maxWidth: '896px', margin: '0 auto' }}>
-          {messages.map((message, index) => (
-            <div
-              key={message.id}
-              ref={index === messages.length - 1 ? messagesEndRef : null}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <img
+              src="/datahub-logo.png"
+              alt="Bluware DataHub"
+              className="object-contain"
               style={{
+                width: '56px',
+                height: '56px',
+                filter: 'drop-shadow(1px 1px 2px rgba(0,0,0,0.5))'
+              }}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <h1 style={{ color: '#cedfe7', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>Bluware Subsurface Insights</h1>
+              <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Chat with you subsurface. Interpret Smarter.</p>
+            </div>
+          </div>
+
+          {/* Right Side: Profile Selector + ScaleOut Config + Status Button */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <VDSProfileSelector
+              onProfileChange={(profile) => {
+                console.log('Switched to VDS profile:', profile.name);
+                // Optionally show a notification or refresh surveys
+              }}
+            />
+
+            <ScaleOutConfig
+              onProfileChange={(profile) => {
+                console.log('Switched to compute profile:', profile.name);
+                // TODO: Update compute backend configuration
+              }}
+            />
+
+            {/* 3D Visualization Toggle */}
+            <button
+              onClick={() => setIsVizPanelOpen(!isVizPanelOpen)}
+              style={{
+                padding: '8px 16px',
+                backgroundColor: isVizPanelOpen ? '#4a5259' : '#3a4149',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderColor: isVizPanelOpen ? '#cedfe7' : 'rgba(255, 255, 255, 0.2)',
+                borderRadius: '8px',
+                color: '#cedfe7',
+                fontSize: '14px',
+                cursor: 'pointer',
                 display: 'flex',
-                justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
-                marginBottom: '16px'
+                alignItems: 'center',
+                gap: '8px',
+                transition: 'all 0.2s'
               }}
             >
+              <Box size={18} />
+              3D View {activeSlices.length > 0 && `(${activeSlices.length})`}
+            </button>
+
+            {/* Status Button */}
+            <button
+              onClick={() => setIsStatusPanelOpen(true)}
+              style={{
+                padding: '8px 16px',
+                backgroundColor: '#3a4149',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: '8px',
+                color: '#cedfe7',
+                fontSize: '14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                transition: 'all 0.2s'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#4a5259';
+                e.currentTarget.style.borderColor = '#cedfe7';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#3a4149';
+                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
+              }}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M20 7h-9"></path>
+                <path d="M14 17H5"></path>
+                <circle cx="17" cy="17" r="3"></circle>
+                <circle cx="7" cy="7" r="3"></circle>
+              </svg>
+              System Status
+            </button>
+          </div>
+        </header>
+
+        {/* Messages */}
+        <div
+          ref={scrollContainerRef}
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            overflowX: 'hidden',
+            padding: '16px 24px',
+            marginRight: isVizPanelOpen ? '50%' : '0', // Adjust width for viz panel
+            transition: 'margin-right 0.3s ease'
+          }}>
+          <div style={{ maxWidth: '896px', margin: '0 auto' }}>
+            {messages.map((message) => (
               <div
+                key={message.id}
+                id={`msg-${message.id}`}
                 style={{
-                  maxWidth: '768px',
-                  borderRadius: '8px',
-                  padding: '12px 16px',
-                  ...(message.role === 'user'
-                    ? {
+                  display: 'flex',
+                  justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
+                  marginBottom: '16px'
+                }}
+              >
+                <div
+                  style={{
+                    maxWidth: '768px',
+                    borderRadius: '8px',
+                    padding: '12px 16px',
+                    ...(message.role === 'user'
+                      ? {
                         backgroundColor: '#1976d2',
                         color: '#fff'
                       }
-                    : {
+                      : {
                         backgroundColor: '#3a4149',
                         border: '1px solid rgba(255, 255, 255, 0.1)',
                         color: '#f4f4f4'
                       })
+                  }}
+                >
+                  {renderContent(message.content)}
+                  {message.usage && (
+                    <div style={{
+                      fontSize: '11px',
+                      marginTop: '12px',
+                      paddingTop: '8px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderTop: '1px solid rgba(255, 255, 255, 0.1)',
+                      color: '#9ca3af'
+                    }}>
+                      <span>Tokens: {message.usage.input_tokens} in / {message.usage.output_tokens} out</span>
+                      {message.usage.time_taken && (
+                        <span style={{ fontWeight: 500, color: '#cedfe7' }}>
+                          ⏱️ {message.usage.time_taken.toFixed(2)}s
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {/* Enhanced loading indicator with tool execution details */}
+            {isLoading && !currentResponse && (
+              <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '16px' }}>
+                <div style={{
+                  maxWidth: '768px',
+                  borderRadius: '8px',
+                  padding: '16px 24px',
+                  backgroundColor: '#3a4149',
+                  border: '1px solid rgba(255, 255, 255, 0.1)'
+                }}>
+                  {/* Header with status and timer */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: toolCalls.length > 0 ? '12px' : '0' }}>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <div style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        backgroundColor: '#cedfe7',
+                        animation: 'bounce 1s infinite',
+                        animationDelay: '0ms'
+                      }}></div>
+                      <div style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        backgroundColor: '#cedfe7',
+                        animation: 'bounce 1s infinite',
+                        animationDelay: '150ms'
+                      }}></div>
+                      <div style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        backgroundColor: '#cedfe7',
+                        animation: 'bounce 1s infinite',
+                        animationDelay: '300ms'
+                      }}></div>
+                    </div>
+                    <span style={{ fontSize: '14px', fontWeight: 500, color: '#9ca3af' }}>
+                      {toolCalls.length > 0
+                        ? `Executing tools... ${(elapsedTime / 1000).toFixed(1)}s`
+                        : `Providing Insights ... ${(elapsedTime / 1000).toFixed(1)}s`
+                      }
+                    </span>
+                  </div>
+
+                  {/* Tool execution details (live updates) */}
+                  {toolCalls.length > 0 && (
+                    <div style={{
+                      borderTop: '1px solid rgba(206, 223, 231, 0.2)',
+                      paddingTop: '12px',
+                      marginTop: '8px'
+                    }}>
+                      {toolCalls.map((tc, i) => (
+                        <div key={i} style={{
+                          fontSize: '13px',
+                          color: '#cedfe7',
+                          marginBottom: '6px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px'
+                        }}>
+                          <span style={{ minWidth: '20px' }}>
+                            {tc.status === 'executing' && (
+                              <span style={{
+                                display: 'inline-block',
+                                animation: 'spin 1s linear infinite',
+                                fontSize: '14px'
+                              }}>⏳</span>
+                            )}
+                            {tc.status === 'completed' && <span style={{ color: '#4caf50' }}>✓</span>}
+                            {tc.status === 'error' && <span style={{ color: '#f44336' }}>❌</span>}
+                          </span>
+                          <span style={{ fontWeight: 500, color: '#1976d2' }}>{tc.name}</span>
+                          {tc.status === 'executing' && (
+                            <span style={{ fontSize: '11px', color: '#9ca3af', fontStyle: 'italic' }}>
+                              running...
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+
+        {/* Input */}
+        <div style={{
+          backgroundColor: '#2c323a',
+          borderTop: '1px solid rgba(255, 255, 255, 0.1)',
+          padding: '16px 28px',
+          flexShrink: 0,
+          marginRight: isVizPanelOpen ? '50%' : '0', // Adjust width for viz panel
+          transition: 'margin-right 0.3s ease'
+        }}>
+          <div style={{ maxWidth: '1024px', margin: '0 auto', width: '100%' }}>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyPress={handleKeyPress}
+                placeholder="Ask about your subsurface data... (Press Enter to send, Shift+Enter for new line)"
+                style={{
+                  flex: 1,
+                  borderRadius: '8px',
+                  padding: '14px 18px',
+                  backgroundColor: '#3a4149',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  color: '#f4f4f4',
+                  fontSize: '15px',
+                  resize: 'none',
+                  outline: 'none',
+                  fontFamily: 'inherit',
+                  lineHeight: '1.4'
+                }}
+                onFocus={(e) => e.currentTarget.style.borderColor = '#cedfe7'}
+                onBlur={(e) => e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)'}
+                rows={3}
+                disabled={isLoading}
+              />
+              <button
+                onClick={handleSend}
+                disabled={isLoading || !input.trim()}
+                style={{
+                  padding: '14px 28px',
+                  backgroundColor: isLoading || !input.trim() ? '#6b7280' : '#1976d2',
+                  color: '#fff',
+                  borderRadius: '8px',
+                  border: 'none',
+                  fontWeight: 600,
+                  fontSize: '15px',
+                  cursor: isLoading || !input.trim() ? 'not-allowed' : 'pointer',
+                  transition: 'background-color 0.2s',
+                  whiteSpace: 'nowrap'
+                }}
+                onMouseEnter={(e) => {
+                  if (!isLoading && input.trim()) {
+                    e.currentTarget.style.backgroundColor = '#1565c0';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (!isLoading && input.trim()) {
+                    e.currentTarget.style.backgroundColor = '#1976d2';
+                  }
                 }}
               >
-                {renderContent(message.content)}
-                {message.usage && (
-                  <div style={{
-                    fontSize: '11px',
-                    marginTop: '12px',
-                    paddingTop: '8px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    borderTop: '1px solid rgba(255, 255, 255, 0.1)',
-                    color: '#9ca3af'
-                  }}>
-                    <span>Tokens: {message.usage.input_tokens} in / {message.usage.output_tokens} out</span>
-                    {message.usage.time_taken && (
-                      <span style={{ fontWeight: 500, color: '#cedfe7' }}>
-                        ⏱️ {message.usage.time_taken.toFixed(2)}s
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-
-          {/* Loading indicator with elapsed time */}
-          {isLoading && !currentResponse && (
-            <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '16px' }}>
-              <div style={{
-                maxWidth: '768px',
-                borderRadius: '8px',
-                padding: '16px 24px',
-                backgroundColor: '#3a4149',
-                border: '1px solid rgba(255, 255, 255, 0.1)'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ display: 'flex', gap: '4px' }}>
-                    <div style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor: '#cedfe7',
-                      animation: 'bounce 1s infinite',
-                      animationDelay: '0ms'
-                    }}></div>
-                    <div style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor: '#cedfe7',
-                      animation: 'bounce 1s infinite',
-                      animationDelay: '150ms'
-                    }}></div>
-                    <div style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor: '#cedfe7',
-                      animation: 'bounce 1s infinite',
-                      animationDelay: '300ms'
-                    }}></div>
-                  </div>
-                  <span style={{ fontSize: '14px', fontWeight: 500, color: '#9ca3af' }}>
-                    Providing Insights... {(elapsedTime / 1000).toFixed(1)}s
+                {isLoading ? (
+                  <span>
+                    Processing
+                    <span className="processing-dot">.</span>
+                    <span className="processing-dot">.</span>
+                    <span className="processing-dot">.</span>
                   </span>
-                </div>
-              </div>
+                ) : 'Ask'}
+              </button>
             </div>
-          )}
-
-          {/* Tool execution status */}
-          {toolCalls.length > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'flex-start', marginBottom: '16px' }}>
-              <div style={{
-                maxWidth: '768px',
-                borderRadius: '8px',
-                padding: '12px 16px',
-                backgroundColor: '#3a4149',
-                border: '1px solid rgba(206, 223, 231, 0.3)'
-              }}>
-                <div style={{ fontSize: '14px', fontWeight: 500, marginBottom: '8px', color: '#cedfe7' }}>
-                  Executing tools...
-                </div>
-                {toolCalls.map((tc, i) => (
-                  <div key={i} style={{ fontSize: '12px', color: '#9ca3af' }}>
-                    {tc.status === 'executing' && '⏳ '}
-                    {tc.status === 'completed' && '✓ '}
-                    {tc.status === 'error' && '❌ '}
-                    {tc.name}
-                  </div>
-                ))}
-              </div>
+            <div style={{
+              fontSize: '12px',
+              marginTop: '10px',
+              padding: '10px 14px',
+              color: '#9ca3af',
+              backgroundColor: 'rgba(255, 255, 255, 0.04)',
+              borderRadius: '6px',
+              borderLeft: '3px solid rgba(255, 193, 7, 0.6)',
+              fontStyle: 'italic',
+              textAlign: 'center',
+              lineHeight: '1.5'
+            }}>
+              ⚠️ AI-generated results may contain inaccuracies. Please validate interpretations and findings against original data and domain expertise before making critical decisions.
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Input */}
-      <div style={{
-        backgroundColor: '#2c323a',
-        borderTop: '1px solid rgba(255, 255, 255, 0.1)',
-        padding: '16px 24px',
-        flexShrink: 0
-      }}>
-        <div style={{ maxWidth: '1024px', margin: '0 auto', width: '100%' }}>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyPress={handleKeyPress}
-              placeholder="Ask about seismic data... (Press Enter to send, Shift+Enter for new line)"
-              style={{
-                flex: 1,
-                borderRadius: '8px',
-                padding: '12px 16px',
-                backgroundColor: '#3a4149',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                color: '#f4f4f4',
-                fontSize: '14px',
-                resize: 'none',
-                outline: 'none',
-                fontFamily: 'inherit'
-              }}
-              onFocus={(e) => e.currentTarget.style.borderColor = '#cedfe7'}
-              onBlur={(e) => e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)'}
-              rows={3}
-              disabled={isLoading}
-            />
-            <button
-              onClick={handleSend}
-              disabled={isLoading || !input.trim()}
-              className={isLoading ? 'processing-shimmer' : ''}
-              style={{
-                padding: '12px 24px',
-                backgroundColor: isLoading ? undefined : (!input.trim() ? '#6b7280' : '#1976d2'),
-                color: '#fff',
-                borderRadius: '8px',
-                border: 'none',
-                fontWeight: 500,
-                fontSize: '14px',
-                cursor: isLoading || !input.trim() ? 'not-allowed' : 'pointer',
-                transition: isLoading ? 'none' : 'background-color 0.2s',
-                whiteSpace: 'nowrap'
-              }}
-              onMouseEnter={(e) => {
-                if (!isLoading && input.trim()) {
-                  e.currentTarget.style.backgroundColor = '#1565c0';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isLoading && input.trim()) {
-                  e.currentTarget.style.backgroundColor = '#1976d2';
-                }
-              }}
-            >
-              {isLoading ? 'Processing...' : 'Ask'}
-            </button>
-          </div>
-          <div style={{ fontSize: '12px', marginTop: '8px', color: '#9ca3af' }}>
-            Try: "Show me inline 55000 from the Sepia survey" or "What surveys are available?"
           </div>
         </div>
-      </div>
 
-      {/* System Status Panel */}
-      <SystemStatusPanel
-        isOpen={isStatusPanelOpen}
-        onClose={() => setIsStatusPanelOpen(false)}
-      />
+        {/* System Status Panel */}
+        <SystemStatusPanel
+          isOpen={isStatusPanelOpen}
+          onClose={() => setIsStatusPanelOpen(false)}
+        />
+
+        {/* 3D Visualization Panel */}
+        <VisualizationPanel
+          isOpen={isVizPanelOpen}
+          onClose={() => setIsVizPanelOpen(false)}
+          slices={activeSlices}
+          surveyBounds={surveyBounds}
+          onSliceChange={handleSliceChange}
+          isLoadingSlice={isLoadingSlice}
+          activeSliceType={activeSliceType}
+        />
       </div>
     </>
   );

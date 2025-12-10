@@ -197,8 +197,9 @@ Always provide context about what you're doing and explain the seismic data you 
                 max_tool_iterations = 10  # Prevent infinite loops
                 iteration = 0
 
-                # Track images from tool results to include in final response
+                # Track images and metadata from tool results to include in final response
                 tool_result_images: List[Dict[str, Any]] = []
+                tool_result_metadata: List[Dict[str, Any]] = []  # Store metadata text blocks
 
                 # Track tool outputs for validation
                 all_tool_outputs: Dict[str, Any] = {}
@@ -227,10 +228,11 @@ Always provide context about what you're doing and explain the seismic data you 
 
                             # If this is the final iteration (no tool calls), process images and validation
                             if not has_tool_calls:
-                                # Append images from tool results
+                                # Append images and metadata from tool results
                                 if tool_result_images:
-                                    logger.info(f"Appending {len(tool_result_images)} images to final response")
-                                    content = list(content) + tool_result_images
+                                    logger.info(f"Appending {len(tool_result_images)} images and {len(tool_result_metadata)} metadata blocks to final response")
+                                    # Append metadata first (so it appears before images for easier parsing)
+                                    content = list(content) + tool_result_metadata + tool_result_images
 
                                 # Run validation and append footer to message content
                                 response_text = ""
@@ -388,10 +390,23 @@ Always provide context about what you're doing and explain the seismic data you 
                                     # Log what we're sending to Claude
                                     if isinstance(result_content, list):
                                         logger.info(f"Sending {len(result_content)} content blocks to Claude: {[b.get('type') for b in result_content if isinstance(b, dict)]}")
-                                        # Store any images for final response
+                                        # Store images and IMAGE metadata for final response
+                                        # Only store metadata that has inline_number, crossline_number, or time_value
+                                        # This excludes general survey info (get_survey_info) which is too verbose
                                         for block in result_content:
-                                            if isinstance(block, dict) and block.get('type') == 'image':
-                                                tool_result_images.append(block)
+                                            if isinstance(block, dict):
+                                                if block.get('type') == 'image':
+                                                    tool_result_images.append(block)
+                                                elif block.get('type') == 'text':
+                                                    # Check if this is IMAGE metadata (has slice number), not general survey info
+                                                    text = block.get('text', '')
+                                                    if text.strip().startswith('{'):
+                                                        # Only include if it has specific slice identifiers
+                                                        # This ensures we get metadata for extracted slices, not survey info
+                                                        has_slice_id = '"inline_number"' in text or '"crossline_number"' in text or '"time_value"' in text
+                                                        if has_slice_id:
+                                                            tool_result_metadata.append(block)
+                                                            logger.info(f"Storing slice metadata for final response: {text[:100]}...")
                                     else:
                                         logger.info(f"Sending text result to Claude: {result_content[:100]}...")
 

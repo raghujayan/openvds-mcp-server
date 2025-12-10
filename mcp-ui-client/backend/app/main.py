@@ -12,6 +12,7 @@ import logging
 import asyncio
 import base64
 import io
+import os
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -20,6 +21,7 @@ load_dotenv()
 
 from .mcp_client import get_mcp_client, shutdown_mcp_client
 from .api import chat
+from .api import slices
 
 # Configure logging
 logging.basicConfig(
@@ -76,6 +78,7 @@ app.add_middleware(
 
 # Include routers
 app.include_router(chat.router)
+app.include_router(slices.router)
 
 
 # ============================================================================
@@ -364,8 +367,54 @@ class VDSProfileSwitchRequest(BaseModel):
 
 
 # Global variable to track current VDS profile
-_current_vds_profile = "interpretation-group"  # Default
-_current_vds_path = "/Volumes/Hue/Datasets/VDS"  # Default
+# Initialize from vds-profiles.json default, fallback to corporate-store (FATSO)
+_current_vds_profile = None
+_current_vds_path = None
+
+# Load default profile from JSON on module import
+def _load_default_profile():
+    """Load default profile from vds-profiles.json"""
+    import json
+    from pathlib import Path
+    global _current_vds_profile, _current_vds_path
+    
+    try:
+        profiles_file = Path(__file__).parent.parent / "vds-profiles.json"
+        if profiles_file.exists():
+            with open(profiles_file, 'r') as f:
+                config = json.load(f)
+            
+            # Find profile with default: true
+            for profile in config.get("profiles", []):
+                if profile.get("default", False):
+                    _current_vds_profile = profile["id"]
+                    _current_vds_path = profile["path"]
+                    logger.info(f"Loaded default VDS profile from config: {profile['name']} ({profile['id']})")
+                    return
+            
+            # Fallback: use corporate-store (FATSO) if no default set
+            for profile in config.get("profiles", []):
+                if profile["id"] == "corporate-store":
+                    _current_vds_profile = profile["id"]
+                    _current_vds_path = profile["path"]
+                    logger.info(f"Using fallback default VDS profile: {profile['name']} ({profile['id']})")
+                    return
+    except Exception as e:
+        logger.warning(f"Failed to load default profile from config: {e}")
+
+# Fallback if JSON loading fails
+if _current_vds_profile is None:
+    _current_vds_profile = "corporate-store"  # FATSO
+    _current_vds_path = "/Volumes/FATSO/VDS"
+    logger.info(f"Using hardcoded default VDS profile: corporate-store (FATSO)")
+
+# Load default on module import
+_load_default_profile()
+
+# Set environment variable for MCP client initialization
+if _current_vds_path:
+    os.environ["VDS_DATA_PATH"] = _current_vds_path
+    logger.info(f"Set VDS_DATA_PATH environment variable to: {_current_vds_path}")
 
 
 @app.get("/api/vds-profiles")
@@ -425,9 +474,23 @@ async def get_current_vds_profile():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# Map profile IDs to VDS source names (used in docker container mount paths)
+PROFILE_TO_VDS_SOURCE = {
+    "corporate-store": "fatso",      # /mnt/fatso in container
+    "interpretation-group": "hue",   # /mnt/hue in container
+}
+
+
 @app.post("/api/vds-profiles/switch")
 async def switch_vds_profile(request: VDSProfileSwitchRequest):
-    """Switch to a different VDS data source profile"""
+    """
+    Switch to a different VDS data source profile.
+    
+    Uses fast switching via ACTIVE_VDS_SOURCE environment variable.
+    The container has both data sources pre-mounted (/mnt/fatso, /mnt/hue),
+    so switching only requires reconnecting the MCP client with a different
+    env var - no container restart needed (~2-3 seconds).
+    """
     import json
     from pathlib import Path
     import os
@@ -464,11 +527,11 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
             if not target_profile:
                 raise HTTPException(status_code=404, detail=f"Profile '{request.profile_id}' not found")
 
-        # Check if path exists
+        # Check if path exists on host (for user feedback)
         path_obj = Path(new_path)
         if not path_obj.exists():
-            logger.warning(f"VDS path does not exist: {new_path}")
-            # Don't fail - allow switching to prepare for mount
+            logger.warning(f"VDS path does not exist on host: {new_path}")
+            # Don't fail - the mount might still be available in container
 
         logger.info(f"Switching VDS profile from '{_current_vds_profile}' to '{request.profile_id}'")
         logger.info(f"  Old path: {_current_vds_path}")
@@ -484,27 +547,22 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
         _current_vds_profile = request.profile_id
         _current_vds_path = new_path
 
-        # Update environment for new MCP client
-        # The MCP client will be recreated with new path on next request
-        os.environ["VDS_DATA_PATH"] = new_path
+        # Determine VDS source name for container mount
+        # Maps: corporate-store -> fatso, interpretation-group -> hue
+        vds_source = PROFILE_TO_VDS_SOURCE.get(request.profile_id, "fatso")
+        logger.info(f"  VDS source: {vds_source} (mount: /mnt/{vds_source})")
 
-        # Build new docker args with updated volume mount
+        # Build docker exec args with ACTIVE_VDS_SOURCE env var
+        # This uses the pre-mounted volumes in the container for fast switching
         docker_args = [
-            "run",
-            "--rm",
+            "exec",
             "-i",
-            "-m", "10g",  # 10GB memory limit for OpenVDS data extraction (Docker has 16GB total)
-            "--network", "vds-shared-network",
-            "-v", f"{new_path}:/vds-data:ro",
-            "-e", "VDS_DATA_PATH=/vds-data",
+            "-e", f"ACTIVE_VDS_SOURCE={vds_source}",  # Select which mount to use
             "-e", "ES_ENABLED=true",
-            "-e", "ES_URL=http://host.docker.internal:9200",  # Access ES on host
+            "-e", "ES_URL=http://host.docker.internal:9200",
             "-e", "ES_INDEX=vds-metadata",
-            "-e", "MOUNT_HEALTH_CHECK_ENABLED=true",
-            "-e", "MOUNT_HEALTH_CHECK_TIMEOUT=10",
-            "-e", "MOUNT_HEALTH_CHECK_RETRIES=3",
             "-e", "HUE_LICENSE_FILE=5053@license.cloud.bluware.com",
-            "openvds-mcp-server:latest",
+            "openvds-mcp-server",
             "python3", "src/openvds_mcp_server.py"
         ]
 
@@ -515,7 +573,7 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
         logger.info("Reconnecting MCP client with new VDS source...")
         try:
             client = await get_mcp_client()
-            logger.info(f"✓ Successfully reconnected to VDS source: {new_path}")
+            logger.info(f"✓ Successfully switched to VDS source: {vds_source} ({new_path})")
 
             return {
                 "status": "success",
@@ -524,6 +582,7 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
                 "new_profile": request.profile_id,
                 "old_path": old_path,
                 "new_path": new_path,
+                "vds_source": vds_source,
                 "mcp_connected": client.is_connected,
                 "profile": target_profile
             }
@@ -533,7 +592,11 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
             logger.info("Rolling back to previous configuration...")
             _current_vds_profile = old_profile
             _current_vds_path = old_path
-            os.environ["VDS_DATA_PATH"] = old_path
+
+            # Restore old docker args
+            old_vds_source = PROFILE_TO_VDS_SOURCE.get(old_profile, "fatso")
+            docker_args[3] = f"ACTIVE_VDS_SOURCE={old_vds_source}"
+            os.environ["MCP_SERVER_ARGS"] = ",".join(docker_args)
 
             raise HTTPException(
                 status_code=500,

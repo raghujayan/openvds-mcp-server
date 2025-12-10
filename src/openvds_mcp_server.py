@@ -1160,12 +1160,46 @@ Example:
                         arguments["survey_id"],
                         arguments.get("include_stats", True)
                     )
+                    
+                    # Check for errors
+                    if isinstance(result, dict) and "error" in result:
+                        logger.error(f"get_survey_info error: {result['error']}")
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps(result, indent=2)
+                        )]
+                    
                     # Enrich with COMPLETE validation metadata for ALL cop categories
                     result = self._enrich_with_validation_metadata(
                         result,
                         survey_id=arguments["survey_id"],
                         tool_name="get_survey_info"
                     )
+                    
+                    # Ensure result has the required fields for bounds API
+                    if isinstance(result, dict):
+                        # Normalize field names for bounds API compatibility
+                        if "inline_range" not in result and "dimensions" in result:
+                            dims = result["dimensions"]
+                            result["inline_range"] = [
+                                dims.get("inline_min", 0),
+                                dims.get("inline_max", 100)
+                            ]
+                            result["crossline_range"] = [
+                                dims.get("crossline_min", 0),
+                                dims.get("crossline_max", 100)
+                            ]
+                            result["time_range"] = [
+                                dims.get("sample_min", 0),
+                                dims.get("sample_max", 1000)
+                            ]
+                            result["sample_interval"] = dims.get("sample_interval", 4)
+                            result["vertical_domain"] = dims.get("vertical_domain", "time")
+                    
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps(result, indent=2)
+                    )]
                 elif name == "search_surveys":
                     search_query = arguments.get("search_query")
                     filter_region = arguments.get("filter_region")
@@ -1239,6 +1273,11 @@ Example:
                         metadata = {
                             "survey_id": result["survey_id"],
                             "inline_number": result["inline_number"],
+                            "dimensions": result.get("dimensions", {}),
+                            # Include ranges for 3D positioning
+                            "inline_range": result.get("inline_range"),
+                            "crossline_range": result.get("crossline_range"),
+                            "sample_range": result.get("sample_range"),
                             "statistics": stats,
                             "colormap": result["colormap"],
                             "image_size_kb": result["image_size_kb"],
@@ -1297,6 +1336,11 @@ Example:
                         metadata = {
                             "survey_id": result["survey_id"],
                             "crossline_number": result["crossline_number"],
+                            "dimensions": result.get("dimensions", {}),
+                            # Include ranges for 3D positioning
+                            "inline_range": result.get("inline_range"),
+                            "crossline_range": result.get("crossline_range"),
+                            "sample_range": result.get("sample_range"),
                             "statistics": stats,
                             "colormap": result["colormap"],
                             "image_size_kb": result["image_size_kb"],
@@ -1356,8 +1400,11 @@ Example:
                         metadata = {
                             "survey_id": result["survey_id"],
                             "time_value": result["time_value"],
+                            "dimensions": result.get("dimensions", {}),
+                            # Include ranges for 3D positioning
                             "inline_range": result["inline_range"],
                             "crossline_range": result["crossline_range"],
+                            "sample_range": result.get("sample_range"),  # Time/depth range
                             "statistics": stats,
                             "colormap": result["colormap"],
                             "image_size_kb": result["image_size_kb"],

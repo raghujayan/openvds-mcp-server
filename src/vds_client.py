@@ -55,7 +55,11 @@ class VDSClient:
         self.demo_mode = False
 
         # Path configuration for translating ES paths to host paths
-        self.vds_data_path = os.getenv("VDS_DATA_PATH", "").split(":")[0]  # Get first path
+        # ACTIVE_VDS_SOURCE selects which mount to use: "fatso" or "hue"
+        # This enables fast profile switching without container restart
+        self.active_vds_source = os.getenv("ACTIVE_VDS_SOURCE", "fatso")
+        # Legacy support: VDS_DATA_PATH for backward compatibility
+        self.vds_data_path = os.getenv("VDS_DATA_PATH", "").split(":")[0]
 
         # Mount health checking
         self.mount_health_enabled = os.getenv("MOUNT_HEALTH_CHECK_ENABLED", "true").lower() == "true"
@@ -166,32 +170,40 @@ class VDSClient:
 
     def _translate_path(self, es_path: str) -> str:
         """
-        Translate Elasticsearch path to actual host path
+        Translate Elasticsearch path to actual container mount path
 
-        ES paths are stored as /vds-data/... (Docker mount path)
-        Host paths are /Users/raghu/vds-data/... (actual location)
+        ES paths are stored as /vds-data/... (canonical path in catalog)
+        Container has multiple mounts: /mnt/fatso, /mnt/hue
+        ACTIVE_VDS_SOURCE env var selects which mount to use
+
+        This enables fast profile switching without container restart:
+        - Profile "corporate-store" -> ACTIVE_VDS_SOURCE=fatso -> /mnt/fatso
+        - Profile "interpretation-group" -> ACTIVE_VDS_SOURCE=hue -> /mnt/hue
 
         Args:
             es_path: Path from Elasticsearch metadata
 
         Returns:
-            Translated path that exists on the host filesystem
+            Translated path pointing to the active VDS source mount
         """
         if not es_path:
             return es_path
 
-        # If path starts with /vds-data/, replace with actual VDS_DATA_PATH
+        # If path starts with /vds-data/, translate to active mount
         if es_path.startswith("/vds-data/"):
-            if self.vds_data_path:
-                # Replace /vds-data/ with the configured path
-                translated = es_path.replace("/vds-data/", self.vds_data_path.rstrip("/") + "/", 1)
-                logger.debug(f"Path translation: {es_path} -> {translated}")
-                return translated
-            else:
-                logger.warning(f"VDS_DATA_PATH not configured, cannot translate: {es_path}")
-                return es_path
+            # Use ACTIVE_VDS_SOURCE to select mount point
+            # /vds-data/Brazil/Santos/file.vds -> /mnt/fatso/Brazil/Santos/file.vds
+            translated = es_path.replace("/vds-data/", f"/mnt/{self.active_vds_source}/", 1)
+            logger.debug(f"Path translation ({self.active_vds_source}): {es_path} -> {translated}")
+            return translated
 
-        # Path doesn't need translation
+        # Legacy support: if VDS_DATA_PATH is set (non-multi-mount setup)
+        if self.vds_data_path and not es_path.startswith("/mnt/"):
+            translated = es_path.replace("/vds-data/", self.vds_data_path.rstrip("/") + "/", 1)
+            logger.debug(f"Path translation (legacy): {es_path} -> {translated}")
+            return translated
+
+        # Path doesn't need translation (already absolute or /mnt/ path)
         return es_path
 
     async def initialize(self):
@@ -583,7 +595,7 @@ class VDSClient:
                 else:
                     logger.error(f"  File does not exist: {file_path}")
                     logger.error(f"  NOTE: Survey exists in Elasticsearch but VDS file not found on currently mounted volume")
-                    logger.error(f"  Mounted VDS paths: {self.vds_data_paths}")
+                    logger.error(f"  Mounted VDS paths: {self.vds_data_path}")
                     logger.error(f"  This can happen when switching between data sources (e.g., FATSO vs NAS with different file sets)")
 
             logger.error(f"Survey not found in available_surveys: {survey_id}")
@@ -840,18 +852,23 @@ class VDSClient:
         # Try Elasticsearch first for detailed metadata (only if not a file path)
         if self.use_elasticsearch and self.es_client and not looks_like_file_path:
             try:
+                logger.info(f"Searching Elasticsearch for survey_id: '{survey_id}'")
                 metadata = await self.es_client.get_survey_metadata(
                     survey_id=survey_id,
                     include_stats=include_stats
                 )
                 if "error" not in metadata:
+                    logger.info(f"✓ Found survey in Elasticsearch: {survey_id}")
                     return metadata
+                else:
+                    logger.warning(f"✗ Elasticsearch returned error: {metadata.get('error')}")
                 # Fall through to cached data if ES returned error
             except Exception as e:
-                logger.error(f"Error getting metadata from Elasticsearch: {e}")
+                logger.error(f"Error getting metadata from Elasticsearch: {e}", exc_info=True)
 
         # Fall back to cached survey data
         # Try multiple matching strategies: ID match, file_path match, or basename match
+        logger.info(f"Searching cached surveys (count: {len(self.available_surveys)}) for: '{survey_id}'")
         survey = None
 
         # Strategy 1: Exact ID match
@@ -859,6 +876,8 @@ class VDSClient:
             (s for s in self.available_surveys if s.get("id") == survey_id),
             None
         )
+        if survey:
+            logger.info(f"✓ Found survey in cache (exact ID match): {survey.get('id')}")
 
         # Strategy 2: Exact file_path match
         if not survey:
@@ -866,6 +885,8 @@ class VDSClient:
                 (s for s in self.available_surveys if s.get("file_path") == survey_id),
                 None
             )
+            if survey:
+                logger.info(f"✓ Found survey in cache (file_path match): {survey.get('file_path')}")
 
         # Strategy 3: Basename match (for paths like /vds-data/folder/file.vds)
         if not survey and "/" in survey_id:
@@ -874,8 +895,27 @@ class VDSClient:
                 (s for s in self.available_surveys if s.get("id") == basename),
                 None
             )
+            if survey:
+                logger.info(f"✓ Found survey in cache (basename match): {basename}")
+
+        # Strategy 4: Partial match (survey_id contains or is contained in cached ID)
+        if not survey:
+            # Try case-insensitive partial match
+            survey_id_lower = survey_id.lower()
+            for s in self.available_surveys:
+                cached_id = s.get("id", "").lower()
+                cached_path = s.get("file_path", "").lower()
+                if survey_id_lower in cached_id or survey_id_lower in cached_path or cached_id in survey_id_lower:
+                    survey = s
+                    logger.info(f"✓ Found survey in cache (partial match): '{s.get('id')}' matches '{survey_id}'")
+                    break
 
         if not survey:
+            # Log sample of available survey IDs for debugging
+            sample_ids = [s.get("id", "NO_ID")[:50] for s in list(self.available_surveys)[:5]]
+            logger.error(f"✗ Survey not found: '{survey_id}'")
+            logger.error(f"  Sample of available survey IDs: {sample_ids}")
+            logger.error(f"  Total cached surveys: {len(self.available_surveys)}")
             return {"error": f"Survey not found: {survey_id}"}
 
         metadata = survey.copy()
@@ -955,7 +995,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
             
@@ -1028,9 +1068,11 @@ class VDSClient:
                 "survey_id": survey_id,
                 "extraction_type": "inline",
                 "inline_number": inline_number,
+                # Include ALL ranges for 3D positioning
+                "inline_range": survey["inline_range"],
+                "crossline_range": survey["crossline_range"],
                 "sample_range": [sample_range[0] if sample_range else survey["sample_range"][0],
                                 sample_range[1] if sample_range else survey["sample_range"][1]],
-                "crossline_range": survey["crossline_range"],
                 "dimensions": {
                     "crosslines": num_crosslines,
                     "samples": num_samples
@@ -1141,7 +1183,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -1214,9 +1256,11 @@ class VDSClient:
                 "survey_id": survey_id,
                 "extraction_type": "crossline",
                 "crossline_number": crossline_number,
+                # Include ALL ranges for 3D positioning
+                "inline_range": survey["inline_range"],
+                "crossline_range": survey["crossline_range"],
                 "sample_range": [sample_range[0] if sample_range else survey["sample_range"][0],
                                 sample_range[1] if sample_range else survey["sample_range"][1]],
-                "inline_range": survey["inline_range"],
                 "dimensions": {
                     "inlines": num_inlines,
                     "samples": num_samples
@@ -1320,7 +1364,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -1479,7 +1523,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -1601,7 +1645,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -1741,7 +1785,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -1937,7 +1981,7 @@ class VDSClient:
             if not vds_handle:
                 return {
                     "error": "Failed to open VDS file",
-                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_paths}",
+                    "details": f"Survey exists in Elasticsearch but VDS file not found on currently mounted volume: {self.vds_data_path}",
                     "suggestion": "This survey may be on a different data source. Try switching VDS profiles in the UI."
                 }
 
@@ -2035,6 +2079,7 @@ class VDSClient:
                 "time_value": time_value,
                 "inline_range": inline_range,
                 "crossline_range": crossline_range,
+                "sample_range": survey["sample_range"],  # Include time/depth range for 3D positioning
                 "dimensions": {
                     "inlines": num_inlines,
                     "crosslines": num_crosslines

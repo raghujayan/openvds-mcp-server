@@ -63,7 +63,7 @@ export interface ChatRequest {
 }
 
 export interface StreamEvent {
-  type: string;
+  event: string;
   data: any;
 }
 

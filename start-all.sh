@@ -42,6 +42,9 @@ restart_docker() {
     exit 1
 }
 
+# Get absolute path to project root
+PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+
 # Function to check if Docker is running
 check_docker() {
     echo -e "\n${YELLOW}Checking Docker...${NC}"
@@ -76,7 +79,7 @@ check_docker() {
 # Function to start docker-compose services
 start_docker_services() {
     echo -e "\n${YELLOW}Starting Docker services (Elasticsearch, Kibana)...${NC}"
-    cd /Users/raghu/code/openvds-mcp-server
+    cd "${PROJECT_ROOT}"
     docker-compose up -d
 
     # Wait for Elasticsearch to be healthy
@@ -101,7 +104,7 @@ build_mcp_image() {
     echo -e "\n${YELLOW}Checking OpenVDS MCP Docker image...${NC}"
     if ! docker images | grep -q openvds-mcp-server; then
         echo -e "${YELLOW}Building OpenVDS MCP server image...${NC}"
-        cd /Users/raghu/code/openvds-mcp-server
+        cd "${PROJECT_ROOT}"
         docker-compose build openvds-mcp
         echo -e "${GREEN}✓ OpenVDS MCP image built${NC}"
     else
@@ -112,7 +115,7 @@ build_mcp_image() {
 # Function to start backend server
 start_backend() {
     echo -e "\n${YELLOW}Starting Backend Server...${NC}"
-    cd /Users/raghu/code/openvds-mcp-server/mcp-ui-client/backend
+    cd "${PROJECT_ROOT}/mcp-ui-client/backend"
 
     # Check if venv exists
     if [ ! -d "venv" ]; then
@@ -134,6 +137,13 @@ start_backend() {
 
     # Start backend in background
     echo -e "${YELLOW}Starting FastAPI server on port 8000...${NC}"
+    
+    # Configure MCP Client to use Docker container with multi-mount support
+    # ACTIVE_VDS_SOURCE selects which mount to use: fatso or hue
+    # Container has both mounts: /mnt/fatso and /mnt/hue
+    export MCP_SERVER_PATH="docker"
+    export MCP_SERVER_ARGS="exec,-i,-e,ACTIVE_VDS_SOURCE=fatso,-e,ES_ENABLED=true,-e,ES_URL=http://host.docker.internal:9200,-e,ES_INDEX=vds-metadata,-e,HUE_LICENSE_FILE=5053@license.cloud.bluware.com,openvds-mcp-server,python3,src/openvds_mcp_server.py"
+    
     nohup python -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 > /tmp/backend.log 2>&1 &
     BACKEND_PID=$!
 
@@ -152,7 +162,7 @@ start_backend() {
 # Function to start frontend server
 start_frontend() {
     echo -e "\n${YELLOW}Starting Frontend Server...${NC}"
-    cd /Users/raghu/code/openvds-mcp-server/mcp-ui-client/frontend
+    cd "${PROJECT_ROOT}/mcp-ui-client/frontend"
 
     # Check if node_modules exists
     if [ ! -d "node_modules" ]; then

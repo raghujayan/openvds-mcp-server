@@ -36,6 +36,7 @@ class MCPClient:
         self.process: Optional[asyncio.subprocess.Process] = None
         self.message_id = 0
         self.is_connected = False
+        self._request_lock = asyncio.Lock()  # Serialize MCP requests to prevent concurrent reads
 
     async def connect(self):
         """Start the MCP server process and establish connection"""
@@ -128,6 +129,8 @@ class MCPClient:
     async def _send_request(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """
         Send JSON-RPC request to MCP server
+        
+        Uses a lock to serialize requests and prevent concurrent reads from stdout.
 
         Args:
             method: The method name to call
@@ -139,35 +142,37 @@ class MCPClient:
         if not self.process or not self.process.stdin or not self.process.stdout:
             raise Exception("Not connected to MCP server")
 
-        self.message_id += 1
-        request = {
-            "jsonrpc": "2.0",
-            "id": self.message_id,
-            "method": method,
-            "params": params
-        }
+        # Serialize all requests to prevent concurrent reads from stdout
+        async with self._request_lock:
+            self.message_id += 1
+            request = {
+                "jsonrpc": "2.0",
+                "id": self.message_id,
+                "method": method,
+                "params": params
+            }
 
-        # Send request
-        request_str = json.dumps(request) + "\n"
-        self.process.stdin.write(request_str.encode())
-        await self.process.stdin.drain()
+            # Send request
+            request_str = json.dumps(request) + "\n"
+            self.process.stdin.write(request_str.encode())
+            await self.process.stdin.drain()
 
-        # Read response (limit set to 10MB when subprocess was created)
-        response_line = await self.process.stdout.readline()
-        if not response_line:
-            raise Exception("Server closed connection")
+            # Read response (limit set to 10MB when subprocess was created)
+            response_line = await self.process.stdout.readline()
+            if not response_line:
+                raise Exception("Server closed connection")
 
-        try:
-            response = json.loads(response_line.decode())
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse MCP response (size: {len(response_line)} bytes): {e}")
-            logger.error(f"Response preview: {response_line[:500]}")
-            raise Exception(f"Invalid JSON response from MCP server: {e}")
+            try:
+                response = json.loads(response_line.decode())
+            except json.JSONDecodeError as e:
+                logger.error(f"Failed to parse MCP response (size: {len(response_line)} bytes): {e}")
+                logger.error(f"Response preview: {response_line[:500]}")
+                raise Exception(f"Invalid JSON response from MCP server: {e}")
 
-        if "error" in response:
-            logger.error(f"MCP error: {response['error']}")
+            if "error" in response:
+                logger.error(f"MCP error: {response['error']}")
 
-        return response.get("result", response)
+            return response.get("result", response)
 
     async def list_tools(self) -> List[Dict[str, Any]]:
         """List available tools from MCP server"""

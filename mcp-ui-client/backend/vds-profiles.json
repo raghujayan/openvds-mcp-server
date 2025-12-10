@@ -9,7 +9,7 @@
       "icon": "💾",
       "performance": "fast",
       "requires_vpn": false,
-      "default": false
+      "default": true
     },
     {
       "id": "interpretation-group",
@@ -20,7 +20,7 @@
       "icon": "🌐",
       "performance": "network",
       "requires_vpn": true,
-      "default": true
+      "default": false
     },
     {
       "id": "osdu",

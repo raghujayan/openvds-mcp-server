@@ -262,6 +262,8 @@ class ESMetadataClient:
             return {"error": "Elasticsearch not connected"}
 
         try:
+            logger.info(f"ES: Searching for survey_id: '{survey_id}'")
+            
             # Strategy 1: Try exact match on survey_id field first
             response = await self.es.search(
                 index=self.index_name,
@@ -272,21 +274,126 @@ class ESMetadataClient:
                 },
                 size=1
             )
+            logger.info(f"ES: Strategy 1 - Exact match on survey_id.keyword: {response['hits']['total']['value']} hits")
 
-            # Strategy 2: If not found, try wildcard match on file_path
+            # Strategy 2: Try with .vds extension
+            if response['hits']['total']['value'] == 0:
+                survey_id_with_ext = f"{survey_id}.vds"
+                response = await self.es.search(
+                    index=self.index_name,
+                    query={
+                        "term": {
+                            "survey_id.keyword": survey_id_with_ext
+                        }
+                    },
+                    size=1
+                )
+                logger.info(f"ES: Strategy 2 - Exact match with .vds extension: {response['hits']['total']['value']} hits")
+
+            # Strategy 3: Try wildcard match on file_path (case-insensitive)
             if response['hits']['total']['value'] == 0:
                 response = await self.es.search(
                     index=self.index_name,
                     query={
                         "wildcard": {
-                            "file_path": f"*{survey_id}*"
+                            "file_path": {
+                                "value": f"*{survey_id}*",
+                                "case_insensitive": True
+                            }
                         }
                     },
                     size=1
                 )
+                logger.info(f"ES: Strategy 3 - Wildcard match on file_path (case-insensitive): {response['hits']['total']['value']} hits")
+
+            # Strategy 4: Try query_string search (more flexible, handles special chars)
+            if response['hits']['total']['value'] == 0:
+                # Escape special characters for query_string
+                escaped_id = survey_id.replace('-', '\\-').replace('_', '\\_')
+                response = await self.es.search(
+                    index=self.index_name,
+                    query={
+                        "query_string": {
+                            "query": f"*{escaped_id}*",
+                            "fields": ["survey_id", "file_path"],
+                            "default_operator": "OR"
+                        }
+                    },
+                    size=1
+                )
+                logger.info(f"ES: Strategy 4 - Query string search: {response['hits']['total']['value']} hits")
+
+            # Strategy 5: Try match_phrase_prefix (for partial matches)
+            if response['hits']['total']['value'] == 0:
+                # Try matching just the key parts (remove common suffixes/prefixes)
+                # Extract the core identifier (e.g., "R0276_BS500_MERGE_PSDM" from "R0276_BS500_MERGE_PSDM_subset-Gato-do-Mato-tol1")
+                parts = survey_id.split('_')
+                if len(parts) > 3:
+                    # Try matching first few parts
+                    core_id = '_'.join(parts[:4])
+                    response = await self.es.search(
+                        index=self.index_name,
+                        query={
+                            "match_phrase_prefix": {
+                                "file_path": {
+                                    "query": core_id,
+                                    "max_expansions": 10
+                                }
+                            }
+                        },
+                        size=5  # Get multiple matches to see what's available
+                    )
+                    logger.info(f"ES: Strategy 5 - Match phrase prefix on '{core_id}': {response['hits']['total']['value']} hits")
+                    if response['hits']['total']['value'] > 0:
+                        # Log what we found for debugging
+                        for hit in response['hits']['hits'][:3]:
+                            found_id = hit['_source'].get('survey_id', 'NO_ID')
+                            found_path = hit['_source'].get('file_path', 'NO_PATH')
+                            logger.info(f"  Found similar: survey_id='{found_id}', file_path='{found_path[:80]}...'")
+                        # Use the first match
+                        response['hits']['hits'] = [response['hits']['hits'][0]]
+                        response['hits']['total']['value'] = 1
+
+            # Strategy 6: Try case-insensitive match query
+            if response['hits']['total']['value'] == 0:
+                response = await self.es.search(
+                    index=self.index_name,
+                    query={
+                        "match": {
+                            "survey_id": {
+                                "query": survey_id,
+                                "operator": "and"
+                            }
+                        }
+                    },
+                    size=1
+                )
+                logger.info(f"ES: Strategy 6 - Case-insensitive match on survey_id: {response['hits']['total']['value']} hits")
 
             if response['hits']['total']['value'] == 0:
+                logger.warning(f"ES: Survey not found after all 6 strategies: '{survey_id}'")
+                # Try one more diagnostic search to see what surveys exist
+                diagnostic = await self.es.search(
+                    index=self.index_name,
+                    query={
+                        "wildcard": {
+                            "file_path": {
+                                "value": "*R0276*",
+                                "case_insensitive": True
+                            }
+                        }
+                    },
+                    size=5
+                )
+                if diagnostic['hits']['total']['value'] > 0:
+                    logger.info(f"ES: Diagnostic - Found {diagnostic['hits']['total']['value']} surveys with 'R0276' in path:")
+                    for hit in diagnostic['hits']['hits']:
+                        found_id = hit['_source'].get('survey_id', 'NO_ID')
+                        found_path = hit['_source'].get('file_path', 'NO_PATH')
+                        logger.info(f"  - survey_id='{found_id}', file_path='{found_path[:100]}'")
                 return {"error": f"Survey not found: {survey_id}"}
+            
+            logger.info(f"ES: ✓ Found survey: {response['hits']['hits'][0]['_source'].get('survey_id', 'NO_ID')}")
 
             source = response['hits']['hits'][0]['_source']
             survey = self._convert_es_to_survey(source)

@@ -5,9 +5,16 @@ services:
     image: openvds-mcp-server
     container_name: openvds-mcp-server
     volumes:
-      - /Volumes/Hue/Datasets/VDS:/vds-data:ro
+      # Mount BOTH data sources for fast profile switching
+      # ES catalog stores paths as /vds-data/... which gets translated at runtime
+      - /Volumes/FATSO/VDS:/mnt/fatso:ro        # Corporate Store (local SSD)
+      - /Volumes/Hue/Datasets/VDS:/mnt/hue:ro   # Interpretation Group (NAS, requires VPN)
+      # Mount source code for development (uses latest code without rebuilding image)
+      - ./src:/app/src:ro
     environment:
-      - VDS_DATA_PATH=/vds-data
+      # ACTIVE_VDS_SOURCE controls which mount to use (fatso or hue)
+      # This is overridden via docker exec -e when switching profiles
+      - ACTIVE_VDS_SOURCE=fatso
       - LOG_LEVEL=INFO
       # Elasticsearch configuration - use host.docker.internal to access host
       - ES_ENABLED=true
@@ -19,4 +26,6 @@ services:
       - MOUNT_HEALTH_CHECK_RETRIES=3
       # License for OpenVDS
       - HUE_LICENSE_FILE=5053@license.cloud.bluware.com
-    command: python3 src/openvds_mcp_server.py
+    # Keep container running so we can exec into it
+    command: tail -f /dev/null
+    # command: python3 src/openvds_mcp_server.py

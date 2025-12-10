@@ -4,6 +4,8 @@
   "description": "Web UI for OpenVDS seismic data exploration",
   "private": true,
   "dependencies": {
+    "@react-three/drei": "^9.0.0",
+    "@react-three/fiber": "^8.0.0",
     "@tailwindcss/typography": "^0.5.19",
     "@tanstack/react-query": "^5.8.0",
     "axios": "^1.6.0",
@@ -14,7 +16,8 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^6.20.0",
     "recharts": "^2.10.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "three": "0.171.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",

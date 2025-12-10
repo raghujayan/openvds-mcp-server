@@ -7,6 +7,7 @@ Strategy:
 - Extract sub-volume around coordinates
 - Compute detailed stats for that window
 - Compare to global background statistics
+- Uses BaseComputeAgent for proper VDS null value handling
 
 Returns: local stats + comparison metrics
 NO interpretation - just numerical comparisons.
@@ -17,6 +18,8 @@ import time
 from typing import Dict, Any, Optional, Tuple
 import numpy as np
 
+from .base import BaseComputeAgent
+
 try:
     import openvds
     HAS_OPENVDS = True
@@ -26,17 +29,20 @@ except ImportError:
 logger = logging.getLogger("window-extractor-agent")
 
 
-class WindowExtractorAgent:
-    """Extract and analyze sub-volumes with background comparison"""
+class WindowExtractorAgent(BaseComputeAgent):
+    """Extract and analyze sub-volumes with background comparison.
+    
+    Inherits from BaseComputeAgent for proper VDS null value handling.
+    """
 
     def __init__(self, vds_client=None):
         """
-        Initialize window extractor
+        Initialize window extractor.
 
         Args:
             vds_client: VDSClient instance for data access
         """
-        self.vds_client = vds_client
+        super().__init__(vds_client)
 
     def extract_window(
         self,
@@ -48,7 +54,7 @@ class WindowExtractorAgent:
         background_decimation: int = 10
     ) -> Dict[str, Any]:
         """
-        Extract and analyze a window of seismic data
+        Extract and analyze a window of seismic data.
 
         Args:
             survey_id: Survey identifier
@@ -59,45 +65,7 @@ class WindowExtractorAgent:
             background_decimation: Decimation for background sampling
 
         Returns:
-            Dict with:
-            {
-                'window_stats': {
-                    'min': float,
-                    'max': float,
-                    'mean': float,
-                    'std': float,
-                    'median': float,
-                    'rms': float,
-                    'p25': float,
-                    'p75': float,
-                    'sample_count': int
-                },
-                'background_stats': {
-                    'min': float,
-                    'max': float,
-                    'mean': float,
-                    'std': float,
-                    'median': float,
-                    'rms': float
-                },
-                'comparison': {
-                    'mean_difference': float,
-                    'mean_ratio': float,
-                    'std_ratio': float,
-                    'z_score': float,  # How many std devs is window mean from background
-                    'percentile_rank': float  # Where window mean falls in background distribution
-                },
-                'window_definition': {
-                    'inline_range': [int, int],
-                    'crossline_range': [int, int],
-                    'sample_range': [int, int],
-                    'inline_count': int,
-                    'crossline_count': int,
-                    'sample_count': int,
-                    'total_voxels': int
-                },
-                'execution_time_ms': float
-            }
+            Dict with window_stats, background_stats, comparison, and window_definition
         """
         start_time = time.time()
 
@@ -111,6 +79,11 @@ class WindowExtractorAgent:
         handle = self.vds_client._get_vds_handle(survey_id)
         layout = openvds.getLayout(handle)
         manager = openvds.getAccessManager(handle)
+
+        # Get VDS no-value sentinel for proper null detection
+        no_value = self.get_vds_no_value(survey_id)
+        if no_value is not None:
+            logger.info(f"VDS no-value sentinel: {no_value}")
 
         # Get axis descriptors
         inline_axis = layout.getAxisDescriptor(2)
@@ -155,7 +128,6 @@ class WindowExtractorAgent:
         for il_offset in range(num_inlines):
             il_idx = inline_min_idx + il_offset
 
-            # Extract inline slice
             buffer = np.empty((crossline_max_idx - crossline_min_idx, num_samp), dtype=np.float32)
 
             voxel_min = (sample_min_idx, crossline_min_idx, il_idx)
@@ -173,21 +145,31 @@ class WindowExtractorAgent:
 
             window_data[il_offset, :, :] = buffer
 
-        # Flatten and compute statistics
+        # Flatten and clean samples using BaseComputeAgent utility
         window_samples = window_data.flatten()
-        finite_window = window_samples[np.isfinite(window_samples)]
+        clean_window, window_quality = self.clean_samples(
+            window_samples, 
+            no_value=no_value, 
+            filter_extreme=True
+        )
 
-        window_stats = {
-            'min': float(np.min(finite_window)) if len(finite_window) > 0 else 0.0,
-            'max': float(np.max(finite_window)) if len(finite_window) > 0 else 0.0,
-            'mean': float(np.mean(finite_window)) if len(finite_window) > 0 else 0.0,
-            'std': float(np.std(finite_window)) if len(finite_window) > 0 else 0.0,
-            'median': float(np.median(finite_window)) if len(finite_window) > 0 else 0.0,
-            'rms': float(np.sqrt(np.mean(finite_window**2))) if len(finite_window) > 0 else 0.0,
-            'p25': float(np.percentile(finite_window, 25)) if len(finite_window) > 0 else 0.0,
-            'p75': float(np.percentile(finite_window, 75)) if len(finite_window) > 0 else 0.0,
-            'sample_count': len(finite_window)
-        }
+        if len(clean_window) > 0:
+            window_stats = {
+                'min': float(np.min(clean_window)),
+                'max': float(np.max(clean_window)),
+                'mean': float(np.mean(clean_window)),
+                'std': float(np.std(clean_window)),
+                'median': float(np.median(clean_window)),
+                'rms': float(np.sqrt(np.mean(clean_window**2))),
+                'p25': float(np.percentile(clean_window, 25)),
+                'p75': float(np.percentile(clean_window, 75)),
+                'sample_count': len(clean_window),
+                'raw_sample_count': len(window_samples)
+            }
+        else:
+            window_stats = {k: 0.0 for k in ['min', 'max', 'mean', 'std', 'median', 'rms', 'p25', 'p75']}
+            window_stats['sample_count'] = 0
+            window_stats['raw_sample_count'] = len(window_samples)
 
         logger.info(f"Window stats - Mean: {window_stats['mean']:.2f}, "
                    f"Std: {window_stats['std']:.2f}, "
@@ -200,14 +182,13 @@ class WindowExtractorAgent:
         if compute_background:
             logger.info(f"Computing background statistics (decimation={background_decimation})")
 
-            # Sample full volume for background
             num_total_inlines = layout.getDimensionNumSamples(2)
             num_total_crosslines = layout.getDimensionNumSamples(1)
 
             inline_indices = list(range(0, num_total_inlines, background_decimation))
             crossline_indices = list(range(0, num_total_crosslines, background_decimation))
 
-            background_samples = []
+            background_samples_list = []
 
             for il_idx in inline_indices:
                 buffer = np.empty((num_total_crosslines, num_samples), dtype=np.float32)
@@ -228,41 +209,50 @@ class WindowExtractorAgent:
                 for xl_idx in crossline_indices:
                     if xl_idx < num_total_crosslines:
                         trace = buffer[xl_idx, :]
-                        background_samples.extend(trace.tolist())
+                        background_samples_list.extend(trace.tolist())
 
-            background_samples = np.array(background_samples, dtype=np.float32)
-            finite_background = background_samples[np.isfinite(background_samples)]
+            background_samples = np.array(background_samples_list, dtype=np.float32)
+            
+            # Clean background samples using BaseComputeAgent utility
+            clean_background, bg_quality = self.clean_samples(
+                background_samples,
+                no_value=no_value,
+                filter_extreme=True
+            )
 
-            background_stats = {
-                'min': float(np.min(finite_background)) if len(finite_background) > 0 else 0.0,
-                'max': float(np.max(finite_background)) if len(finite_background) > 0 else 0.0,
-                'mean': float(np.mean(finite_background)) if len(finite_background) > 0 else 0.0,
-                'std': float(np.std(finite_background)) if len(finite_background) > 0 else 0.0,
-                'median': float(np.median(finite_background)) if len(finite_background) > 0 else 0.0,
-                'rms': float(np.sqrt(np.mean(finite_background**2))) if len(finite_background) > 0 else 0.0
-            }
+            if len(clean_background) > 0:
+                background_stats = {
+                    'min': float(np.min(clean_background)),
+                    'max': float(np.max(clean_background)),
+                    'mean': float(np.mean(clean_background)),
+                    'std': float(np.std(clean_background)),
+                    'median': float(np.median(clean_background)),
+                    'rms': float(np.sqrt(np.mean(clean_background**2)))
+                }
 
-            # Compute comparison metrics
-            mean_diff = window_stats['mean'] - background_stats['mean']
-            mean_ratio = window_stats['mean'] / background_stats['mean'] if background_stats['mean'] != 0 else 0.0
-            std_ratio = window_stats['std'] / background_stats['std'] if background_stats['std'] != 0 else 0.0
-            z_score = mean_diff / background_stats['std'] if background_stats['std'] != 0 else 0.0
+                # Compute comparison metrics
+                mean_diff = window_stats['mean'] - background_stats['mean']
+                mean_ratio = window_stats['mean'] / background_stats['mean'] if background_stats['mean'] != 0 else 0.0
+                std_ratio = window_stats['std'] / background_stats['std'] if background_stats['std'] != 0 else 0.0
+                z_score = mean_diff / background_stats['std'] if background_stats['std'] != 0 else 0.0
 
-            # Percentile rank: what percentile is window mean in background distribution
-            percentile_rank = float(np.sum(finite_background < window_stats['mean']) / len(finite_background) * 100) if len(finite_background) > 0 else 0.0
+                percentile_rank = float(np.sum(clean_background < window_stats['mean']) / len(clean_background) * 100)
 
-            comparison = {
-                'mean_difference': float(mean_diff),
-                'mean_ratio': float(mean_ratio),
-                'std_ratio': float(std_ratio),
-                'z_score': float(z_score),
-                'percentile_rank': float(percentile_rank)
-            }
+                comparison = {
+                    'mean_difference': float(mean_diff),
+                    'mean_ratio': float(mean_ratio),
+                    'std_ratio': float(std_ratio),
+                    'z_score': float(z_score),
+                    'percentile_rank': float(percentile_rank)
+                }
 
-            logger.info(f"Background stats - Mean: {background_stats['mean']:.2f}, "
-                       f"Std: {background_stats['std']:.2f}")
-            logger.info(f"Window is {z_score:.2f}σ from background mean "
-                       f"(percentile rank: {percentile_rank:.1f}%)")
+                logger.info(f"Background stats - Mean: {background_stats['mean']:.2f}, "
+                           f"Std: {background_stats['std']:.2f}")
+                logger.info(f"Window is {z_score:.2f}σ from background mean "
+                           f"(percentile rank: {percentile_rank:.1f}%)")
+            else:
+                background_stats = {k: 0.0 for k in ['min', 'max', 'mean', 'std', 'median', 'rms']}
+                comparison = {k: 0.0 for k in ['mean_difference', 'mean_ratio', 'std_ratio', 'z_score', 'percentile_rank']}
 
         # Window definition
         window_definition = {
@@ -282,6 +272,14 @@ class WindowExtractorAgent:
             'background_stats': background_stats,
             'comparison': comparison,
             'window_definition': window_definition,
+            'data_quality': {
+                'window': {
+                    'no_value_sentinel': no_value,
+                    'sentinel_count': window_quality['sentinel_count'],
+                    'has_extreme_outliers': window_quality['has_extreme_outliers'],
+                    'clean_ratio': window_quality['clean_ratio']
+                }
+            },
             'execution_time_ms': execution_time_ms
         }
 
