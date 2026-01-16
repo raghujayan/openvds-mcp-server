@@ -211,6 +211,7 @@ Always provide context about what you're doing and explain the seismic data you 
                     # Reset tracking for this iteration
                     tool_calls_pending: List[Dict[str, Any]] = []
                     assistant_message_content: List[Dict[str, Any]] = []
+                    current_content_type: Optional[str] = None  # Track for thinking events
 
                     # Stream Claude's response
                     async for event in claude.chat_stream(
@@ -272,7 +273,28 @@ Always provide context about what you're doing and explain the seismic data you 
                                 # Update message content with images and validation footer
                                 event["message"]["content"] = content
 
-                        # Forward event to client
+                        # Emit dedicated thinking events for frontend
+                        if event.get("type") == "content_block_start":
+                            current_content_type = event.get("content_type")
+                            if current_content_type == "thinking":
+                                yield {
+                                    "event": "thinking_start",
+                                    "data": json.dumps({"index": event.get("index", 0)})
+                                }
+                        elif event.get("type") == "content_block_delta" and event.get("delta_type") == "thinking_delta":
+                            yield {
+                                "event": "thinking_delta",
+                                "data": json.dumps({"text": event.get("thinking", "")})
+                            }
+                        elif event.get("type") == "content_block_stop":
+                            if current_content_type == "thinking":
+                                yield {
+                                    "event": "thinking_stop",
+                                    "data": json.dumps({"index": event.get("index", 0)})
+                                }
+                            current_content_type = None
+                        
+                        # Forward event to client (all events including thinking)
                         yield {
                             "event": "claude_event",
                             "data": json.dumps(event)

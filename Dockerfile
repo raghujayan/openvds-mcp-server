@@ -34,7 +34,15 @@ COPY test_server.py .
 COPY test_validation_fix.py .
 COPY test_validation_comprehensive.py .
 
+# Add entrypoint script for optional mount handling
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Create mount point directories (will be empty if not mounted)
+RUN mkdir -p /mnt/fatso /mnt/hue /vds-data
+
 ENV PYTHONUNBUFFERED=1
 ENV VDS_DATA_PATH=/data
 
+ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python3", "src/openvds_mcp_server.py"]

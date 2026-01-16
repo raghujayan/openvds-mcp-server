@@ -52,6 +52,23 @@ except ImportError:
     from bulk_operation_router import get_router
     from automatic_validation import validate_response, get_validation_wrapper, ValidationContext
 
+# Import documentation search
+try:
+    from doc_search import search_documentation, list_available_documents
+except ImportError:
+    # Fallback if doc_search module not available
+    def search_documentation(*args, **kwargs):
+        return {"error": "Documentation search not available"}
+    def list_available_documents(*args, **kwargs):
+        return {"error": "Documentation search not available"}
+
+# Import InteractivAI Advisor
+try:
+    from iai_advisor import get_interactivai_advice
+except ImportError:
+    def get_interactivai_advice(*args, **kwargs):
+        return {"error": "InteractivAI Advisor not available"}
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("openvds-mcp-server")
 
@@ -1072,6 +1089,92 @@ Example:
                         },
                         "required": ["survey_id", "inline_range", "crossline_range"]
                     }
+                ),
+                # =============================================================================
+                # INTERACTIVAI DOCUMENTATION SEARCH
+                # =============================================================================
+                Tool(
+                    name="search_interactivai_docs",
+                    description="""Search InteractivAI documentation including Best Practices Guide and User Guide.
+                    
+Use this tool when users ask about:
+- InteractivAI workflows and best practices
+- How to use InteractivAI features
+- ML-based seismic interpretation guidance
+- Recommended settings and parameters
+- Troubleshooting InteractivAI issues
+
+Returns relevant sections with citations (document name, page number, section).""",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Natural language search query about InteractivAI"
+                            },
+                            "top_k": {
+                                "type": "integer",
+                                "description": "Number of results to return (default: 5)",
+                                "default": 5,
+                                "minimum": 1,
+                                "maximum": 10
+                            },
+                            "doc_filter": {
+                                "type": "string",
+                                "description": "Optional: filter by document name (e.g., 'best-practices' or 'user-guide')"
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                ),
+                Tool(
+                    name="list_interactivai_docs",
+                    description="List all available InteractivAI documentation files that can be searched.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {}
+                    }
+                ),
+                Tool(
+                    name="get_interactivai_advice",
+                    description="""Get context-aware InteractivAI recommendations based on the CURRENT SURVEY.
+                    
+This tool analyzes the user's seismic survey and provides TAILORED recommendations for:
+- Labeling strategies (Regional vs Focused vs Sparse)
+- Best practices specific to their survey size and characteristics
+- Feature-specific guidance (faults, reservoirs, horizons)
+
+USE THIS TOOL when users ask about:
+- "How should I label this seismic?"
+- "What labeling strategy should I use?"
+- "How do I approach faults/reservoirs in InteractivAI?"
+- Any InteractivAI workflow question related to their current survey
+
+The tool combines survey analysis with documentation to provide personalized advice with citations.""",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "The survey ID to analyze and provide advice for"
+                            },
+                            "question": {
+                                "type": "string",
+                                "description": "The user's question about InteractivAI (e.g., 'How should I label faults?')"
+                            },
+                            "feature_type": {
+                                "type": "string",
+                                "description": "Optional: specific feature type (fault, reservoir, horizon, geobody)",
+                                "enum": ["fault", "reservoir", "horizon", "geobody", "salt"]
+                            },
+                            "include_stats": {
+                                "type": "boolean",
+                                "description": "Whether to include data statistics in analysis (default: false)",
+                                "default": False
+                            }
+                        },
+                        "required": ["survey_id", "question"]
+                    }
                 )
             ]
         
@@ -1715,6 +1818,102 @@ Example:
                         parse_wkt=parse_wkt,
                         discovery_mode=discovery_mode
                     )
+
+                # =============================================================================
+                # INTERACTIVAI ADVISOR - CONTEXT-AWARE RECOMMENDATIONS
+                # =============================================================================
+                elif name == "get_interactivai_advice":
+                    survey_id = arguments.get("survey_id")
+                    question = arguments.get("question", "")
+                    feature_type = arguments.get("feature_type")
+                    include_stats = arguments.get("include_stats", False)
+                    
+                    logger.info(f"InteractivAI Advisor: survey={survey_id}, question='{question}', feature={feature_type}")
+                    
+                    # Get survey info
+                    survey_info = await self.vds_client.get_survey_info(survey_id)
+                    
+                    if "error" in survey_info:
+                        result = {
+                            "error": f"Could not get survey info: {survey_info['error']}",
+                            "advice": "Please ensure the survey ID is correct and the survey is accessible."
+                        }
+                    else:
+                        # Optionally get global stats for more context
+                        global_stats = None
+                        if include_stats:
+                            try:
+                                # Use compute agents if available
+                                if hasattr(self, 'agent_manager') and self.agent_manager:
+                                    global_stats = await self.agent_manager.openvds.compute_global_statistics(
+                                        survey_id, decimation_factor=20
+                                    )
+                            except Exception as e:
+                                logger.warning(f"Could not get global stats: {e}")
+                        
+                        # Get contextual advice
+                        result = get_interactivai_advice(
+                            survey_info=survey_info,
+                            question=question,
+                            feature_type=feature_type,
+                            global_stats=global_stats
+                        )
+                    
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps(result, indent=2)
+                    )]
+
+                # =============================================================================
+                # INTERACTIVAI DOCUMENTATION SEARCH HANDLERS
+                # =============================================================================
+                elif name == "search_interactivai_docs":
+                    query = arguments.get("query", "")
+                    top_k = arguments.get("top_k", 5)
+                    doc_filter = arguments.get("doc_filter")
+                    
+                    logger.info(f"Searching InteractivAI docs: query='{query}', top_k={top_k}")
+                    
+                    result = search_documentation(
+                        query=query,
+                        top_k=top_k,
+                        doc_filter=doc_filter,
+                        include_content=True
+                    )
+                    
+                    # Format response with clear citations
+                    if result.get("results"):
+                        formatted_response = {
+                            "query": query,
+                            "results_found": result["results_count"],
+                            "sources": result["sources"],
+                            "results": []
+                        }
+                        
+                        for r in result["results"]:
+                            formatted_response["results"].append({
+                                "content": r["content"],
+                                "citation": r["citation"],
+                                "page": r["page"],
+                                "section": r["section"],
+                                "relevance": r["relevance"]
+                            })
+                        
+                        # Add usage guidance
+                        formatted_response["citation_note"] = "When using this information, cite the source using the 'citation' field for each result."
+                        result = formatted_response
+                    
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps(result, indent=2)
+                    )]
+                
+                elif name == "list_interactivai_docs":
+                    result = list_available_documents()
+                    return [TextContent(
+                        type="text",
+                        text=json.dumps(result, indent=2)
+                    )]
 
                 else:
                     result = {"error": f"Unknown tool: {name}"}

@@ -1,15 +1,20 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Box } from 'lucide-react';
+import { Box, Map } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector } from '../components';
+import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
 import { ScaleOutConfig } from '../components/ScaleOutConfig';
 import { VisualizationPanel } from '../components/VisualizationPanel';
+import { MapPanel } from '../components/MapPanel';
+import { ResizableSplitter } from '../components/ResizableSplitter';
 import { SliceData } from '../components/3d/SeismicCanvas';
 import { SurveyBounds } from '../components/3d/SliceControls';
+
+// Type for right panel view mode
+type RightPanelView = 'none' | '3d' | 'map';
 
 // API base URL
 const API_BASE = 'http://localhost:8000';
@@ -20,11 +25,18 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [currentResponse, setCurrentResponse] = useState('');
-  const [toolCalls, setToolCalls] = useState<Array<{ id: string; name: string; input: any; status: string }>>([]);
+  const [toolCalls, setToolCalls] = useState<Array<{ id: string; name: string; input: any; status: string; startTime?: number; preview?: string }>>([]);
+  const [currentThinking, setCurrentThinking] = useState('');
+  const [isThinking, setIsThinking] = useState(false);
+  const [thinkingPhase, setThinkingPhase] = useState<'initial' | 'analyzing_results'>('initial');
+  const [allThinking, setAllThinking] = useState<string[]>([]);  // Accumulate all thinking phases
   const [responseStartTime, setResponseStartTime] = useState<number | null>(null);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [isStatusPanelOpen, setIsStatusPanelOpen] = useState(false);
   const [isVizPanelOpen, setIsVizPanelOpen] = useState(false);
+  const [isMapPanelOpen, setIsMapPanelOpen] = useState(false);
+  const [rightPanelWidth, setRightPanelWidth] = useState(50); // percentage
+  const [rightPanelView, setRightPanelView] = useState<RightPanelView>('none');
   const [activeSlices, setActiveSlices] = useState<SliceData[]>([]);
 
   // Interactive slice navigation state
@@ -352,9 +364,10 @@ export default function ChatPage() {
       setActiveSlices(slices);
       activeSlicesRef.current = slices;
       
-      // Auto-open viz panel if new slices appear
-      if (slices.length > 0 && !isVizPanelOpen) {
+      // Auto-open viz panel if new slices appear (but don't override map view)
+      if (slices.length > 0 && !isVizPanelOpen && rightPanelView !== 'map') {
         setIsVizPanelOpen(true);
+        setRightPanelView('3d');
       }
 
       // Extract survey ID and bounds from slice metadata for interactive navigation
@@ -951,6 +964,10 @@ export default function ChatPage() {
     setIsLoading(true);
     setCurrentResponse('');
     setToolCalls([]);
+    setCurrentThinking('');
+    setIsThinking(false);
+    setThinkingPhase('initial');
+    setAllThinking([]);
 
     // Start timer
     const startTime = Date.now();
@@ -1050,17 +1067,38 @@ export default function ChatPage() {
         // Handle tool execution events
         if (event.event === 'tool_call' && event.data) {
           const toolData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-          setToolCalls((prev) => [...prev, { ...toolData, status: 'executing' }]);
+          setToolCalls((prev) => [...prev, { ...toolData, status: 'executing', startTime: Date.now() }]);
         } else if (event.event === 'tool_result' && event.data) {
           const resultData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
           setToolCalls((prev) =>
-            prev.map((tc) => (tc.id === resultData.id ? { ...tc, status: 'completed' } : tc))
+            prev.map((tc) => (tc.id === resultData.id ? { 
+              ...tc, 
+              status: 'completed',
+              preview: resultData.preview,
+              duration: tc.startTime ? Date.now() - tc.startTime : undefined
+            } : tc))
           );
         } else if (event.event === 'tool_error' && event.data) {
           const errorData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
           setToolCalls((prev) =>
             prev.map((tc) => (tc.id === errorData.id ? { ...tc, status: 'error' } : tc))
           );
+        } else if (event.event === 'tool_execution_complete') {
+          // Tools finished, Claude will now analyze results
+          setThinkingPhase('analyzing_results');
+        } else if (event.event === 'thinking_start') {
+          setIsThinking(true);
+          // If we already have thinking content, we're in a new phase (analyzing results)
+          if (currentThinking) {
+            setAllThinking(prev => [...prev, currentThinking]);
+            setThinkingPhase('analyzing_results');
+          }
+          setCurrentThinking('');
+        } else if (event.event === 'thinking_delta' && event.data) {
+          const thinkingData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          setCurrentThinking((prev) => prev + (thinkingData.text || ''));
+        } else if (event.event === 'thinking_stop') {
+          setIsThinking(false);
         } else if (event.event === 'done') {
           // Done event (silent)
           setIsLoading(false);
@@ -1081,6 +1119,10 @@ export default function ChatPage() {
       setIsLoading(false);
       setCurrentResponse('');
       setToolCalls([]);
+      setCurrentThinking('');
+      setIsThinking(false);
+      setThinkingPhase('initial');
+      setAllThinking([]);
       setResponseStartTime(null);
       setElapsedTime(0);
     }
@@ -1193,6 +1235,16 @@ export default function ChatPage() {
             name={toolBlock.name}
             input={toolBlock.input}
             status="completed"
+          />
+        );
+      } else if (block.type === 'thinking') {
+        // Render thinking block from historical messages
+        const thinkingBlock = block as any;
+        return (
+          <ThinkingPanel
+            key={index}
+            thinking={thinkingBlock.thinking || ''}
+            isActive={false}
           />
         );
       } else if (block.type === 'tool_result') {
@@ -1354,8 +1406,8 @@ export default function ChatPage() {
               }}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <h1 style={{ color: '#cedfe7', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>Bluware Subsurface Insights</h1>
-              <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Chat with you subsurface. Interpret Smarter.</p>
+              <h1 style={{ color: '#cedfe7', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>Bluware GeoAgent</h1>
+              <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Agentic AI for subsurface data.</p>
             </div>
           </div>
 
@@ -1375,27 +1427,78 @@ export default function ChatPage() {
               }}
             />
 
-            {/* 3D Visualization Toggle */}
-            <button
-              onClick={() => setIsVizPanelOpen(!isVizPanelOpen)}
-              style={{
-                padding: '8px 16px',
-                backgroundColor: isVizPanelOpen ? '#4a5259' : '#3a4149',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                borderColor: isVizPanelOpen ? '#cedfe7' : 'rgba(255, 255, 255, 0.2)',
-                borderRadius: '8px',
-                color: '#cedfe7',
-                fontSize: '14px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                transition: 'all 0.2s'
-              }}
-            >
-              <Box size={18} />
-              3D View {activeSlices.length > 0 && `(${activeSlices.length})`}
-            </button>
+            {/* Right Panel Toggles - Map and 3D View */}
+            <div style={{ 
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: '4px',
+              backgroundColor: '#3a4149',
+              borderRadius: '8px',
+              padding: '4px',
+              border: '1px solid rgba(255, 255, 255, 0.2)'
+            }}>
+              {/* Map Toggle */}
+              <button
+                onClick={() => {
+                  if (rightPanelView === 'map') {
+                    setRightPanelView('none');
+                    setIsMapPanelOpen(false);
+                  } else {
+                    setRightPanelView('map');
+                    setIsMapPanelOpen(true);
+                    setIsVizPanelOpen(false);
+                  }
+                }}
+                style={{
+                  padding: '6px 12px',
+                  backgroundColor: rightPanelView === 'map' ? '#1976d2' : 'transparent',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: rightPanelView === 'map' ? '#fff' : '#9ca3af',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s'
+                }}
+                title="Survey Map - View global seismic data distribution"
+              >
+                <Map size={16} />
+                Map
+              </button>
+
+              {/* 3D View Toggle */}
+              <button
+                onClick={() => {
+                  if (rightPanelView === '3d') {
+                    setRightPanelView('none');
+                    setIsVizPanelOpen(false);
+                  } else {
+                    setRightPanelView('3d');
+                    setIsVizPanelOpen(true);
+                    setIsMapPanelOpen(false);
+                  }
+                }}
+                style={{
+                  padding: '6px 12px',
+                  backgroundColor: rightPanelView === '3d' ? '#1976d2' : 'transparent',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: rightPanelView === '3d' ? '#fff' : '#9ca3af',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s'
+                }}
+                title="3D Visualization - View extracted slices in 3D"
+              >
+                <Box size={16} />
+                3D {activeSlices.length > 0 && `(${activeSlices.length})`}
+              </button>
+            </div>
 
             {/* Status Button */}
             <button
@@ -1450,7 +1553,7 @@ export default function ChatPage() {
             overflowY: 'auto',
             overflowX: 'hidden',
             padding: '16px 24px',
-            marginRight: isVizPanelOpen ? '50%' : '0', // Adjust width for viz panel
+            marginRight: (isVizPanelOpen || isMapPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for right panel
             transition: 'margin-right 0.3s ease'
           }}>
           <div style={{ maxWidth: '896px', margin: '0 auto' }}>
@@ -1544,49 +1647,28 @@ export default function ChatPage() {
                       }}></div>
                     </div>
                     <span style={{ fontSize: '14px', fontWeight: 500, color: '#9ca3af' }}>
-                      {toolCalls.length > 0
-                        ? `Executing tools... ${(elapsedTime / 1000).toFixed(1)}s`
-                        : `Providing Insights ... ${(elapsedTime / 1000).toFixed(1)}s`
+                      {isThinking
+                        ? `Thinking... ${(elapsedTime / 1000).toFixed(1)}s`
+                        : toolCalls.length > 0
+                          ? `Executing tools... ${(elapsedTime / 1000).toFixed(1)}s`
+                          : `Providing Insights ... ${(elapsedTime / 1000).toFixed(1)}s`
                       }
                     </span>
                   </div>
 
-                  {/* Tool execution details (live updates) */}
+                  {/* Extended Thinking Panel - shows Claude's reasoning process */}
+                  {(isThinking || currentThinking || allThinking.length > 0) && (
+                    <ThinkingPanel 
+                      thinking={currentThinking} 
+                      isActive={isThinking}
+                      phase={thinkingPhase}
+                      previousThinking={allThinking}
+                    />
+                  )}
+
+                  {/* Tool execution details - collapsible section */}
                   {toolCalls.length > 0 && (
-                    <div style={{
-                      borderTop: '1px solid rgba(206, 223, 231, 0.2)',
-                      paddingTop: '12px',
-                      marginTop: '8px'
-                    }}>
-                      {toolCalls.map((tc, i) => (
-                        <div key={i} style={{
-                          fontSize: '13px',
-                          color: '#cedfe7',
-                          marginBottom: '6px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px'
-                        }}>
-                          <span style={{ minWidth: '20px' }}>
-                            {tc.status === 'executing' && (
-                              <span style={{
-                                display: 'inline-block',
-                                animation: 'spin 1s linear infinite',
-                                fontSize: '14px'
-                              }}>⏳</span>
-                            )}
-                            {tc.status === 'completed' && <span style={{ color: '#4caf50' }}>✓</span>}
-                            {tc.status === 'error' && <span style={{ color: '#f44336' }}>❌</span>}
-                          </span>
-                          <span style={{ fontWeight: 500, color: '#1976d2' }}>{tc.name}</span>
-                          {tc.status === 'executing' && (
-                            <span style={{ fontSize: '11px', color: '#9ca3af', fontStyle: 'italic' }}>
-                              running...
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                    <ToolsSection toolCalls={toolCalls} />
                   )}
                 </div>
               </div>
@@ -1602,7 +1684,7 @@ export default function ChatPage() {
           borderTop: '1px solid rgba(255, 255, 255, 0.1)',
           padding: '16px 28px',
           flexShrink: 0,
-          marginRight: isVizPanelOpen ? '50%' : '0', // Adjust width for viz panel
+          marginRight: (isVizPanelOpen || isMapPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for panel
           transition: 'margin-right 0.3s ease'
         }}>
           <div style={{ maxWidth: '1024px', margin: '0 auto', width: '100%' }}>
@@ -1689,15 +1771,43 @@ export default function ChatPage() {
           onClose={() => setIsStatusPanelOpen(false)}
         />
 
+        {/* Resizable Splitter */}
+        <ResizableSplitter
+          isOpen={isVizPanelOpen || isMapPanelOpen}
+          currentWidth={rightPanelWidth}
+          minWidth={25}
+          maxWidth={75}
+          onWidthChange={setRightPanelWidth}
+        />
         {/* 3D Visualization Panel */}
         <VisualizationPanel
           isOpen={isVizPanelOpen}
-          onClose={() => setIsVizPanelOpen(false)}
+          onClose={() => {
+            setIsVizPanelOpen(false);
+            setRightPanelView('none');
+          }}
           slices={activeSlices}
           surveyBounds={surveyBounds}
           onSliceChange={handleSliceChange}
           isLoadingSlice={isLoadingSlice}
           activeSliceType={activeSliceType}
+          panelWidth={rightPanelWidth}
+        />
+
+        {/* Survey Map Panel - Kibana Integration */}
+        <MapPanel
+          isOpen={isMapPanelOpen}
+          onClose={() => {
+            setIsMapPanelOpen(false);
+            setRightPanelView('none');
+          }}
+          panelWidth={rightPanelWidth}
+          onSurveySelect={(surveyId, surveyName) => {
+            // When a survey is selected from the map, auto-populate the chat input
+            // This enables the map-driven chat workflow
+            console.log('Survey selected from map:', surveyId, surveyName);
+            // TODO: In future, implement survey selection from Kibana via postMessage
+          }}
         />
       </div>
     </>

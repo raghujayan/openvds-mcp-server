@@ -5,10 +5,10 @@ services:
     image: openvds-mcp-server
     container_name: openvds-mcp-server
     volumes:
-      # Mount BOTH data sources for fast profile switching
+      # Mount data sources for profile switching
       # ES catalog stores paths as /vds-data/... which gets translated at runtime
-      - /Volumes/FATSO/VDS:/mnt/fatso:ro        # Corporate Store (local SSD)
-      - /Volumes/Hue/Datasets/VDS:/mnt/hue:ro   # Interpretation Group (NAS, requires VPN)
+      - /Volumes/FATSO/VDS:/mnt/fatso:ro        # Corporate Store (local SSD) - default
+      # NOTE: Hue mount added dynamically by start-all.sh if VPN connected
       # Mount source code for development (uses latest code without rebuilding image)
       - ./src:/app/src:ro
     environment:

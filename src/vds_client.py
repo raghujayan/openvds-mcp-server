@@ -173,12 +173,12 @@ class VDSClient:
         Translate Elasticsearch path to actual container mount path
 
         ES paths are stored as /vds-data/... (canonical path in catalog)
-        Container has multiple mounts: /mnt/fatso, /mnt/hue
-        ACTIVE_VDS_SOURCE env var selects which mount to use
+        Container may have:
+        - Direct mount: /data (default docker-compose setup)
+        - Direct mount: /vds-data (simple setup)
+        - Multi-mount: /mnt/fatso, /mnt/hue (profile-based setup)
 
-        This enables fast profile switching without container restart:
-        - Profile "corporate-store" -> ACTIVE_VDS_SOURCE=fatso -> /mnt/fatso
-        - Profile "interpretation-group" -> ACTIVE_VDS_SOURCE=hue -> /mnt/hue
+        ACTIVE_VDS_SOURCE env var selects which mount to use for multi-mount.
 
         Args:
             es_path: Path from Elasticsearch metadata
@@ -189,21 +189,35 @@ class VDSClient:
         if not es_path:
             return es_path
 
-        # If path starts with /vds-data/, translate to active mount
+        # If path starts with /vds-data/, check which mount strategy to use
         if es_path.startswith("/vds-data/"):
-            # Use ACTIVE_VDS_SOURCE to select mount point
-            # /vds-data/Brazil/Santos/file.vds -> /mnt/fatso/Brazil/Santos/file.vds
-            translated = es_path.replace("/vds-data/", f"/mnt/{self.active_vds_source}/", 1)
-            logger.debug(f"Path translation ({self.active_vds_source}): {es_path} -> {translated}")
-            return translated
+            from pathlib import Path
+            
+            # Strategy 1: Check if /data exists (default docker-compose mount)
+            if Path("/data").exists():
+                translated = es_path.replace("/vds-data/", "/data/", 1)
+                logger.debug(f"Path translation (/data mount): {es_path} -> {translated}")
+                return translated
+            
+            # Strategy 2: Check if /mnt/{source} exists (multi-mount setup)
+            multi_mount_path = f"/mnt/{self.active_vds_source}"
+            if Path(multi_mount_path).exists():
+                translated = es_path.replace("/vds-data/", f"{multi_mount_path}/", 1)
+                logger.debug(f"Path translation (multi-mount): {es_path} -> {translated}")
+                return translated
+            
+            # Strategy 3: Check if /vds-data exists directly (simple mount)
+            if Path("/vds-data").exists():
+                logger.debug(f"Path translation (direct): {es_path} (unchanged)")
+                return es_path  # Path is already correct
+            
+            # Strategy 4: Legacy VDS_DATA_PATH support
+            if self.vds_data_path:
+                translated = es_path.replace("/vds-data/", self.vds_data_path.rstrip("/") + "/", 1)
+                logger.debug(f"Path translation (legacy): {es_path} -> {translated}")
+                return translated
 
-        # Legacy support: if VDS_DATA_PATH is set (non-multi-mount setup)
-        if self.vds_data_path and not es_path.startswith("/mnt/"):
-            translated = es_path.replace("/vds-data/", self.vds_data_path.rstrip("/") + "/", 1)
-            logger.debug(f"Path translation (legacy): {es_path} -> {translated}")
-            return translated
-
-        # Path doesn't need translation (already absolute or /mnt/ path)
+        # Path doesn't need translation
         return es_path
 
     async def initialize(self):
@@ -557,6 +571,15 @@ class VDSClient:
                 logger.info(f"  Strategy 2: Trying id match...")
                 survey = next((s for s in self.available_surveys if s.get("id") == survey_id), None)
                 logger.info(f"  Strategy 2 result: {'FOUND' if survey else 'NOT FOUND'}")
+                if survey:
+                    logger.info(f"  Matched survey: id='{survey.get('id')}', file_path='{survey.get('file_path')}'")
+
+            # Strategy 2.5: Try ID match with .vds extension stripped
+            if not survey and survey_id.endswith(".vds"):
+                stripped_id = survey_id[:-4]  # Remove .vds
+                logger.info(f"  Strategy 2.5: Trying id match without .vds extension: '{stripped_id}'")
+                survey = next((s for s in self.available_surveys if s.get("id") == stripped_id), None)
+                logger.info(f"  Strategy 2.5 result: {'FOUND' if survey else 'NOT FOUND'}")
                 if survey:
                     logger.info(f"  Matched survey: id='{survey.get('id')}', file_path='{survey.get('file_path')}'")
 

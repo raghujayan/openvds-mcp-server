@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from .mcp_client import get_mcp_client, shutdown_mcp_client
-from .api import chat
+from .api import chat, surveys
 from .api import slices
 
 # Configure logging
@@ -79,6 +79,7 @@ app.add_middleware(
 # Include routers
 app.include_router(chat.router)
 app.include_router(slices.router)
+app.include_router(surveys.router)
 
 
 # ============================================================================
@@ -419,7 +420,7 @@ if _current_vds_path:
 
 @app.get("/api/vds-profiles")
 async def list_vds_profiles():
-    """List available VDS data source profiles"""
+    """List available VDS data source profiles with dynamic availability check"""
     import json
     from pathlib import Path
 
@@ -428,8 +429,36 @@ async def list_vds_profiles():
         with open(profiles_file, 'r') as f:
             config = json.load(f)
 
+        profiles = config["profiles"]
+
+        # Check actual mount availability for each profile
+        for profile in profiles:
+            if profile.get("enabled") is False:
+                # Already disabled (e.g., OSDU not set up)
+                profile["available"] = False
+                profile["unavailable_reason"] = "Setup required"
+                continue
+
+            path = profile.get("path", "")
+            if not path:
+                profile["available"] = False
+                profile["unavailable_reason"] = "No path configured"
+                continue
+
+            # Check if path exists on host
+            path_obj = Path(path)
+            if path_obj.exists() and any(path_obj.iterdir()):
+                profile["available"] = True
+                profile["unavailable_reason"] = None
+            else:
+                profile["available"] = False
+                if profile.get("requires_vpn"):
+                    profile["unavailable_reason"] = "VPN connection required"
+                else:
+                    profile["unavailable_reason"] = "Mount not available"
+
         return {
-            "profiles": config["profiles"],
+            "profiles": profiles,
             "allow_custom": config.get("allow_custom", True),
             "current_profile": _current_vds_profile,
             "current_path": _current_vds_path

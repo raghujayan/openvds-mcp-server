@@ -21,11 +21,25 @@ else
     echo -e "${GREEN}========================================${NC}"
 fi
 
+# Function to clean up Docker sockets (prevents 500 errors on restart)
+cleanup_docker_sockets() {
+    echo -e "${YELLOW}Cleaning up stale Docker sockets...${NC}"
+    rm -f ~/.docker/run/docker.sock 2>/dev/null
+    rm -f ~/.docker/run/*.sock 2>/dev/null
+    rm -f ~/Library/Containers/com.docker.docker/Data/*.sock 2>/dev/null
+}
+
 # Function to restart Docker (clears stale mounts)
 restart_docker() {
     echo -e "\n${YELLOW}Restarting Docker to clear cache...${NC}"
     osascript -e 'quit app "Docker"' 2>/dev/null || true
+    pkill -9 -f "Docker Desktop" 2>/dev/null || true
+    pkill -9 -f "com.docker" 2>/dev/null || true
     sleep 3
+    
+    # Clean up sockets before restart
+    cleanup_docker_sockets
+    
     open -a Docker
 
     # Wait for Docker to be ready (max 90 seconds)
@@ -57,6 +71,10 @@ check_docker() {
 
     if ! docker info >/dev/null 2>&1; then
         echo -e "${YELLOW}Docker not running. Starting Docker Desktop...${NC}"
+        
+        # Clean up any stale sockets before starting
+        cleanup_docker_sockets
+        
         open -a Docker
 
         # Wait for Docker to be ready (max 60 seconds)
@@ -78,9 +96,75 @@ check_docker() {
 
 # Function to start docker-compose services
 start_docker_services() {
-    echo -e "\n${YELLOW}Starting Docker services (Elasticsearch, Kibana)...${NC}"
+    echo -e "\n${YELLOW}Starting Docker services...${NC}"
+
+    # Start shared Elasticsearch (defined in separate project)
+    SHARED_ES_DIR="${HOME}/code/vds-shared-elasticsearch"
+    if [ -d "${SHARED_ES_DIR}" ]; then
+        echo -e "${YELLOW}Starting shared Elasticsearch from ${SHARED_ES_DIR}...${NC}"
+        cd "${SHARED_ES_DIR}"
+        docker-compose up -d
+    else
+        echo -e "${YELLOW}Shared ES directory not found, trying to start existing containers...${NC}"
+        docker start vds-shared-elasticsearch vds-shared-kibana 2>/dev/null || true
+    fi
+
     cd "${PROJECT_ROOT}"
-    docker-compose up -d
+
+    # Detect available VDS mounts and start MCP container with smart mount detection
+    echo -e "${YELLOW}Detecting available VDS data mounts...${NC}"
+
+    VOLUME_ARGS=""
+    HUE_AVAILABLE=false
+
+    # Check FATSO (local SSD) - required/default
+    if [ -d "/Volumes/FATSO/VDS" ] && [ "$(ls -A /Volumes/FATSO/VDS 2>/dev/null)" ]; then
+        echo -e "  ${GREEN}✓${NC} FATSO mount available at /Volumes/FATSO/VDS"
+        VOLUME_ARGS="$VOLUME_ARGS -v /Volumes/FATSO/VDS:/mnt/fatso:ro"
+    else
+        echo -e "  ${RED}✗${NC} FATSO mount NOT available - some features may not work"
+    fi
+
+    # Check Hue (NAS - requires VPN) - optional
+    if [ -d "/Volumes/Hue/Datasets/VDS" ] && [ "$(ls -A /Volumes/Hue/Datasets/VDS 2>/dev/null)" ]; then
+        echo -e "  ${GREEN}✓${NC} Hue mount available at /Volumes/Hue/Datasets/VDS"
+        VOLUME_ARGS="$VOLUME_ARGS -v /Volumes/Hue/Datasets/VDS:/mnt/hue:ro"
+        HUE_AVAILABLE=true
+    else
+        echo -e "  ${YELLOW}!${NC} Hue mount NOT available (VPN required) - skipping"
+        echo -e "    ${YELLOW}→ Connect VPN to access Interpretation Group data${NC}"
+    fi
+
+    # Stop existing MCP container
+    docker rm -f openvds-mcp-server 2>/dev/null || true
+
+    # Build MCP image if needed
+    if ! docker images | grep -q openvds-mcp-server; then
+        echo -e "${YELLOW}Building OpenVDS MCP server image...${NC}"
+        docker build --platform linux/amd64 -t openvds-mcp-server:latest . 2>&1 | tail -5
+    fi
+
+    # Start MCP container with detected mounts
+    echo -e "${YELLOW}Starting MCP container with available mounts...${NC}"
+    docker run -d \
+        --platform linux/amd64 \
+        --name openvds-mcp-server \
+        -v "$(pwd)/src:/app/src:ro" \
+        $VOLUME_ARGS \
+        -e ACTIVE_VDS_SOURCE=fatso \
+        -e LOG_LEVEL=INFO \
+        -e ES_ENABLED=true \
+        -e ES_URL=http://host.docker.internal:9200 \
+        -e ES_INDEX=vds-metadata \
+        -e MOUNT_HEALTH_CHECK_ENABLED=true \
+        -e HUE_LICENSE_FILE=5053@license.cloud.bluware.com \
+        openvds-mcp-server:latest \
+        tail -f /dev/null
+
+    echo -e "${GREEN}✓ OpenVDS MCP container started${NC}"
+    if [ "$HUE_AVAILABLE" = false ]; then
+        echo -e "  ${YELLOW}Note: Hue/NAS data unavailable - connect VPN for full access${NC}"
+    fi
 
     # Wait for Elasticsearch to be healthy
     echo -e "${YELLOW}Waiting for Elasticsearch to be healthy...${NC}"
@@ -227,8 +311,7 @@ main() {
     fi
 
     check_docker
-    start_docker_services
-    build_mcp_image
+    start_docker_services  # Now includes MCP container with smart mount detection
     start_backend
     start_frontend
     show_status

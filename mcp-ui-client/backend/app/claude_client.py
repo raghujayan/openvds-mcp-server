@@ -5,6 +5,7 @@ Handles interactions with Anthropic's Claude API including:
 - Chat completions
 - Tool use (MCP tools)
 - Streaming responses
+- Extended thinking (reasoning visibility)
 - Message history management
 """
 
@@ -21,7 +22,8 @@ class ClaudeClient:
         self,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 16000,
+        thinking_budget: int = 10000,
     ):
         """
         Initialize Claude client
@@ -29,7 +31,8 @@ class ClaudeClient:
         Args:
             api_key: Anthropic API key (defaults to ANTHROPIC_API_KEY env var)
             model: Model name (defaults to ANTHROPIC_MODEL env var or claude-sonnet-4-5-20250929)
-            max_tokens: Maximum tokens in response
+            max_tokens: Maximum tokens in response (increased for thinking)
+            thinking_budget: Token budget for extended thinking (default 10000)
         """
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
@@ -37,6 +40,7 @@ class ClaudeClient:
 
         self.model = model or os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
         self.max_tokens = max_tokens
+        self.thinking_budget = thinking_budget
         self.client = anthropic.AsyncAnthropic(api_key=self.api_key)
 
     async def chat(
@@ -44,6 +48,7 @@ class ClaudeClient:
         messages: List[MessageParam],
         tools: Optional[List[Dict[str, Any]]] = None,
         system: Optional[str] = None,
+        enable_thinking: bool = False,
     ) -> Message:
         """
         Send a chat message and get response (non-streaming)
@@ -52,6 +57,7 @@ class ClaudeClient:
             messages: List of messages in conversation
             tools: Optional list of tools Claude can use
             system: Optional system prompt
+            enable_thinking: Whether to enable extended thinking
 
         Returns:
             Claude's response message
@@ -68,6 +74,12 @@ class ClaudeClient:
         if system:
             kwargs["system"] = system
 
+        if enable_thinking:
+            kwargs["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": self.thinking_budget
+            }
+
         response = await self.client.messages.create(**kwargs)
         return response
 
@@ -76,14 +88,15 @@ class ClaudeClient:
         messages: List[MessageParam],
         tools: Optional[List[Dict[str, Any]]] = None,
         system: Optional[str] = None,
+        enable_thinking: bool = True,
     ) -> AsyncIterator[Dict[str, Any]]:
         """
-        Stream chat completion from Claude
+        Stream chat completion from Claude with extended thinking support
 
         Yields events as they occur:
         - message_start: Initial message metadata
-        - content_block_start: Start of text or tool use block
-        - content_block_delta: Incremental text updates
+        - content_block_start: Start of thinking, text, or tool use block
+        - content_block_delta: Incremental text/thinking updates
         - content_block_stop: End of content block
         - message_delta: Message-level updates (usage, etc.)
         - message_stop: Message complete
@@ -92,6 +105,7 @@ class ClaudeClient:
             messages: List of messages in conversation
             tools: Optional list of tools Claude can use
             system: Optional system prompt
+            enable_thinking: Whether to enable extended thinking (default True)
 
         Yields:
             Event dictionaries with type and data
@@ -107,6 +121,13 @@ class ClaudeClient:
 
         if system:
             kwargs["system"] = system
+
+        # Enable extended thinking for visibility into Claude's reasoning
+        if enable_thinking:
+            kwargs["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": self.thinking_budget
+            }
 
         async with self.client.messages.stream(**kwargs) as stream:
             # Track content blocks to build full message
@@ -130,7 +151,20 @@ class ClaudeClient:
                     block_index = event.index
                     content_block = event.content_block
 
-                    if content_block.type == "text":
+                    if content_block.type == "thinking":
+                        # Extended thinking block - Claude's reasoning process
+                        current_block = {
+                            "type": "thinking",
+                            "thinking": "",
+                            "index": block_index
+                        }
+                        yield {
+                            "type": "content_block_start",
+                            "index": block_index,
+                            "content_type": "thinking"
+                        }
+
+                    elif content_block.type == "text":
                         current_block = {
                             "type": "text",
                             "text": "",
@@ -163,7 +197,19 @@ class ClaudeClient:
                 elif event_type == "content_block_delta":
                     delta = event.delta
 
-                    if hasattr(delta, 'text'):
+                    if hasattr(delta, 'thinking'):
+                        # Thinking delta - Claude's reasoning process
+                        if current_block and current_block["type"] == "thinking":
+                            current_block["thinking"] += delta.thinking
+
+                        yield {
+                            "type": "content_block_delta",
+                            "index": event.index,
+                            "delta_type": "thinking_delta",
+                            "thinking": delta.thinking
+                        }
+
+                    elif hasattr(delta, 'text'):
                         # Text delta
                         if current_block and current_block["type"] == "text":
                             current_block["text"] += delta.text
@@ -219,7 +265,18 @@ class ClaudeClient:
                     # Extract all content blocks from final message
                     final_content = []
                     for block in final_message.content:
-                        if block.type == "text":
+                        if block.type == "thinking":
+                            # Include signature for multi-turn conversations
+                            # Claude requires signature when thinking blocks are sent back
+                            thinking_block = {
+                                "type": "thinking",
+                                "thinking": block.thinking
+                            }
+                            # Add signature if present (required for follow-up messages)
+                            if hasattr(block, 'signature') and block.signature:
+                                thinking_block["signature"] = block.signature
+                            final_content.append(thinking_block)
+                        elif block.type == "text":
                             final_content.append({
                                 "type": "text",
                                 "text": block.text

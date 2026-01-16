@@ -16,6 +16,8 @@ interface VDSProfile {
   default: boolean;
   enabled?: boolean;
   setup_required?: boolean;
+  available?: boolean;
+  unavailable_reason?: string;
 }
 
 interface VDSProfileSelectorProps {
@@ -192,7 +194,9 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
           {/* Profile List */}
           {profiles.map((profile) => {
             const isActive = profile.id === currentProfile.id;
-            const isDisabled = profile.enabled === false;
+            // Use available field (from dynamic check) or fall back to enabled field
+            const isUnavailable = profile.available === false || profile.enabled === false;
+            const isDisabled = isUnavailable;
 
             return (
               <button
@@ -233,12 +237,23 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
                       <span style={{
                         fontSize: '14px',
                         fontWeight: 500,
-                        color: isActive ? '#1976d2' : '#cedfe7'
+                        color: isActive ? '#1976d2' : isUnavailable ? '#6b7280' : '#cedfe7'
                       }}>
                         {profile.name}
                       </span>
                       {isActive && (
                         <span style={{ fontSize: '12px', color: '#4caf50' }}>✓</span>
+                      )}
+                      {isUnavailable && !isActive && (
+                        <span style={{
+                          fontSize: '10px',
+                          color: '#ff9800',
+                          backgroundColor: 'rgba(255, 152, 0, 0.15)',
+                          padding: '2px 6px',
+                          borderRadius: '4px'
+                        }}>
+                          Unavailable
+                        </span>
                       )}
                     </div>
                     <div style={{
@@ -255,7 +270,8 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
                     }}>
                       {profile.path}
                     </div>
-                    {profile.requires_vpn && (
+                    {/* Show unavailable reason (VPN required, mount not available, etc.) */}
+                    {isUnavailable && profile.unavailable_reason && (
                       <div style={{
                         marginTop: '4px',
                         fontSize: '11px',
@@ -265,7 +281,21 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
                         gap: '4px'
                       }}>
                         <span>⚠️</span>
-                        <span>Requires VPN</span>
+                        <span>{profile.unavailable_reason}</span>
+                      </div>
+                    )}
+                    {/* Show VPN required for available profiles that need VPN */}
+                    {!isUnavailable && profile.requires_vpn && (
+                      <div style={{
+                        marginTop: '4px',
+                        fontSize: '11px',
+                        color: '#4caf50',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}>
+                        <span>✓</span>
+                        <span>VPN Connected</span>
                       </div>
                     )}
                     {profile.setup_required && (
