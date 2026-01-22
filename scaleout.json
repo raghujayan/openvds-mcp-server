@@ -1,0 +1,3519 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ScaleOut Launcher",
+    "version": "4.1.0"
+  },
+  "paths": {
+    "/api/v1/plugins": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Returns list of available plugins",
+        "description": "Returns list of available plugins\n---",
+        "operationId": "getPlugins",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PluginInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Getplugins Api V1 Plugins Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/{internalName}": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Returns details of the given plugin with internal name",
+        "description": "Returns details of the plugin\n---",
+        "operationId": "getPluginDetails",
+        "parameters": [
+          {
+            "description": "Internal Name of plugin",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Internalname",
+              "description": "Internal Name of plugin"
+            },
+            "name": "internalName",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Returns list of available workflows",
+        "description": "Returns list of available workflows\n---",
+        "operationId": "getWorkflows",
+        "parameters": [
+          {
+            "description": "Set to true to show internal workflows",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "title": "Showinternal",
+              "description": "Set to true to show internal workflows",
+              "default": false
+            },
+            "name": "showInternal",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkflowBuilderWorkflowInstanceRecord"
+                  },
+                  "type": "array",
+                  "title": "Response Getworkflows Api V1 Workflows Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Create a new workflow or fork a workflow from an existing workflow instance",
+        "description": "Create a new workflow or fork a new workflow from an existing workflow instance\n---",
+        "operationId": "createWorkflow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkflowRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowBuilderWorkflowInstanceRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Returns workflow based on given Workflow ID",
+        "description": "Returns workflow based on given Workflow ID\n---",
+        "operationId": "getWorkflow",
+        "parameters": [
+          {
+            "description": "Workflow ID to retrieve the necessary information for a workflow instance",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID to retrieve the necessary information for a workflow instance"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowStateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Delete an existing workflow instance",
+        "description": "Delete an existing workflow instance\n---",
+        "operationId": "deleteWorkflow",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow to delete",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow to delete"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleOutJSONResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Update name of an existing workflow instance",
+        "description": "Update name for an existing workflow instance\n---",
+        "operationId": "updateWorkflow",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow to update",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow to update"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkflowRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowBuilderWorkflowInstanceRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}/url": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Returns a public/signed URL of the requested ScopedID",
+        "description": "Returns a public/signed URL of the requested ScopedID\n---",
+        "operationId": "getPluginInstanceURL",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow instance",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow instance"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Signature expiration timeout",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^((\\d+?)d)?((\\d+?)h)?((\\d+?)m)?((\\d+?)s)?$",
+              "title": "Timeout",
+              "description": "Signature expiration timeout"
+            },
+            "name": "timeout",
+            "in": "query"
+          },
+          {
+            "description": "Workflow Revision associated with the ScopedID",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the ScopedID"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstanceURLResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Describe plugin instance based on given workflowID and plugin scopedID",
+        "description": "Describe plugin instance based on given workflowID and plugin scopedID\n---",
+        "operationId": "getPluginInstanceInfo",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstanceInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Delete a plugin instance from an existing workflow",
+        "description": "Delete a plugin instance from an existing workflow\n---",
+        "operationId": "deletePluginInstance",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Update a plugin instance of an existing workflow",
+        "description": "Update a plugin instance of an existing workflow\n---",
+        "operationId": "changePluginInstance",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchPluginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins": {
+      "post": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Add a plugin instance to an existing workflow",
+        "description": "Add a plugin instance to an existing workflow\n---",
+        "operationId": "addPluginInstance",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePluginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}/intersection": {
+      "get": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Get Intersection PolylineSet plugins for a given Horizon within an existing workflow",
+        "description": "Get Intersection PolylineSet plugins for a given Horizon within an existing workflow\n---",
+        "operationId": "getIntersectionPolylineForHorizon",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of input Horizon VDS for Intersection",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of input Horizon VDS for Intersection"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntersectionPolylineForHorizonResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Create Intersection PolylineSet plugin for a given Horizon within an existing workflow",
+        "description": "Create Intersection PolylineSet plugin for a given Horizon within an existing workflow\n---",
+        "operationId": "createIntersectionPolylineForHorizon",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of input Horizon VDS for Intersection",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of input Horizon VDS for Intersection"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntersectionPolylineForHorizonResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}/intersection/sliceposition": {
+      "patch": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Update slice position of horizon within a Intersection workflow",
+        "description": "Update a slice position of Horizon in Intersection PolylineSet plugin within an existing workflow\n---",
+        "operationId": "changeHorizonSlicePosition",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of Intersection PolylineSet plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of Intersection PolylineSet plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPluginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}/metadata": {
+      "get": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Retrieves plugin metadata",
+        "operationId": "getPluginInstanceMetadata",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginRequestMetadata"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Modifies plugin metadata",
+        "operationId": "changePluginInstanceMetadata",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginRequestMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/plugins/{scopedID}/basevdsparameters": {
+      "patch": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Modifies plugin base VDS paremeters like output compression tolerance",
+        "operationId": "changePluginInstanceBaseVDSParameters",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of plugin within the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of plugin within the workflow"
+            },
+            "name": "scopedID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginRequestBaseVDSParameters"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflowID}/connections": {
+      "post": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Connect the output of a plugin to the input of another plugin",
+        "description": "Connect the output of a plugin to the input of another plugin\n---",
+        "operationId": "connectPluginInstances",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowBuilderEdge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Disconnect two plugins",
+        "description": "Disconnect two plugins\n---",
+        "operationId": "disconnectPluginInstances",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowBuilderEdge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/signer": {
+      "get": {
+        "tags": [
+          "signer"
+        ],
+        "summary": "Returns signer info",
+        "description": "Returns signer info.\n---",
+        "operationId": "getSignerInfo",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignerInfo"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "signer"
+        ],
+        "summary": "Generates temporary signature for a ScopedID.",
+        "description": "Generates temporary signature for a ScopedID.\n---",
+        "operationId": "signID",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIDRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignIDResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/vdsdata/{workflowID}/{scopedID}/VDSInformation": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns VDSInformation for the requested VDS",
+        "description": "Returns VDSInformation for the requested VDS\n---",
+        "operationId": "getVDSInformation",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the VDS"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested VDS"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the VDS",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the VDS"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VDSInformation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/vdsdata/{workflowID}/{scopedID}/VolumeDataLayout": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns VolumeDataLayout for the requested VDS",
+        "description": "Returns the VolumeDataLayout json object for the requested VDS",
+        "operationId": "getVolumedataLayout",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the VDS"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested VDS"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the VDS",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the VDS"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          },
+          {
+            "description": "Version of the WorkflowRemote plugin sending the request",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Workflowremoteversion",
+              "description": "Version of the WorkflowRemote plugin sending the request"
+            },
+            "name": "workflowRemoteVersion",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeDataLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/vdsdata/{workflowID}/{scopedID}/LayerStatus": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns LayerStatus for the requested VDS",
+        "description": "Returns LayerStatus json object for the requested VDS",
+        "operationId": "getLayerStatus",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the VDS"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested VDS",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested VDS"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the VDS",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the VDS"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          },
+          {
+            "description": "Version of the WorkflowRemote plugin sending the request",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Workflowremoteversion",
+              "description": "Version of the WorkflowRemote plugin sending the request"
+            },
+            "name": "workflowRemoteVersion",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Layer"
+                  },
+                  "type": "array",
+                  "title": "Response Getlayerstatus Api V1 Compute Vdsdata  Workflowid   Scopedid  Layerstatus Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/shapedata/{workflowID}/{scopedID}/ShapeDataLayout": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns ShapeDataLayout for the requested shape",
+        "description": "Returns ShapeDataLayout json object for the requested shape",
+        "operationId": "getShapeDataLayout",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the shape",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the shape"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested shape",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested shape"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the shape",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the shape"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          },
+          {
+            "description": "Version of the WorkflowRemote plugin sending the request",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Workflowremoteversion",
+              "description": "Version of the WorkflowRemote plugin sending the request"
+            },
+            "name": "workflowRemoteVersion",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShapeDataLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/shapedata/{workflowID}/{scopedID}/{role}/PropertyDataLayout": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns PropertyDataLayout for the requested shape role",
+        "description": "Returns PropertyDataLayout json object for the requested shape role",
+        "operationId": "getShapeRolePropertyDataLayout",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the shape",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the shape"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested shape",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested shape"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Shape role played by the property being requested",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role",
+              "description": "Shape role played by the property being requested"
+            },
+            "name": "role",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the VDS",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the VDS"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          },
+          {
+            "description": "Version of the WorkflowRemote plugin sending the request",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Workflowremoteversion",
+              "description": "Version of the WorkflowRemote plugin sending the request"
+            },
+            "name": "workflowRemoteVersion",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyDataLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/propertydata/{workflowID}/{scopedID}/PropertyDataLayout": {
+      "get": {
+        "tags": [
+          "compute"
+        ],
+        "summary": "Returns PropertyDataLayout for the requested property",
+        "description": "Returns PropertyDataLayout json object for the requested property",
+        "operationId": "getPropertyPropertyDataLayout",
+        "parameters": [
+          {
+            "description": "Workflow ID associated with the property",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID associated with the property"
+            },
+            "name": "workflowID",
+            "in": "path"
+          },
+          {
+            "description": "ScopedID of the requested shape",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9A-F]+$",
+              "title": "Scopedid",
+              "description": "ScopedID of the requested shape"
+            },
+            "name": "scopedID",
+            "in": "path"
+          },
+          {
+            "description": "Workflow Revision associated with the property",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0.0,
+              "title": "Workflowrevision",
+              "description": "Workflow Revision associated with the property"
+            },
+            "name": "workflowRevision",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL signature",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "St",
+              "description": "Signed URL signature"
+            },
+            "name": "st",
+            "in": "query"
+          },
+          {
+            "description": "Signed URL expiration",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "E",
+              "description": "Signed URL expiration"
+            },
+            "name": "e",
+            "in": "query"
+          },
+          {
+            "description": "Version of the WorkflowRemote plugin sending the request",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "title": "Workflowremoteversion",
+              "description": "Version of the WorkflowRemote plugin sending the request"
+            },
+            "name": "workflowRemoteVersion",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropertyDataLayout"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/workflows/{workflowID}/plugins": {
+      "post": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Add set of plugins instance to an existing workflow",
+        "description": "Add set of plugins instance to an existing workflow\n---",
+        "operationId": "addPluginInstanceV2",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePluginSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePluginSetResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Delete set of plugins instance from an existing workflow",
+        "description": "Delete set of plugins instance from an existing workflow\n---",
+        "operationId": "deletePluginInstancesV2",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9A-F]+$"
+                },
+                "type": "array",
+                "title": "Scopeids",
+                "description": "List of plugin Scoped IDs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/workflows/{workflowID}/connections": {
+      "post": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Connect a set of plugins in pair of source and destination",
+        "description": "Connect a set of plugins in pair of source and destination\n---",
+        "operationId": "connectPluginInstancesV2",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowBuilderEdgeSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows-builder"
+        ],
+        "summary": "Disconnect a set of plugins in pair of source and destination",
+        "description": "Disconnect a set of plugins in pair of source and destination\n---",
+        "operationId": "disconnectPluginInstancesV2",
+        "parameters": [
+          {
+            "description": "Workflow ID of the workflow",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflowid",
+              "description": "Workflow ID of the workflow"
+            },
+            "name": "workflowID",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowBuilderEdgeSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRevisionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AxisDescriptor": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "numSamples": {
+            "type": "integer",
+            "title": "Numsamples"
+          },
+          "coordinateMin": {
+            "type": "integer",
+            "title": "Coordinatemin"
+          },
+          "coordinateMax": {
+            "type": "integer",
+            "title": "Coordinatemax"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "unit",
+          "numSamples",
+          "coordinateMin",
+          "coordinateMax"
+        ],
+        "title": "AxisDescriptor"
+      },
+      "BaseVDSParameters": {
+        "properties": {
+          "compressionMethod": {
+            "type": "string",
+            "title": "Compressionmethod"
+          },
+          "compressionTolerance": {
+            "type": "number",
+            "title": "Compressiontolerance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BaseVDSParameters"
+      },
+      "BrickSize": {
+        "type": "string",
+        "enum": [
+          "BrickSize_32",
+          "BrickSize_64",
+          "BrickSize_128",
+          "BrickSize_256",
+          "BrickSize_512",
+          "BrickSize_1024",
+          "BrickSize_2048",
+          "BrickSize_4096"
+        ],
+        "title": "BrickSize",
+        "description": "An enumeration."
+      },
+      "ChannelDescriptor": {
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/Format"
+          },
+          "components": {
+            "$ref": "#/components/schemas/Components"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "valueRange": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Valuerange"
+          },
+          "integerScale": {
+            "type": "number",
+            "title": "Integerscale"
+          },
+          "integerOffset": {
+            "type": "number",
+            "title": "Integeroffset"
+          },
+          "useNoValue": {
+            "type": "boolean",
+            "title": "Usenovalue"
+          },
+          "noValue": {
+            "type": "number",
+            "title": "Novalue"
+          },
+          "discrete": {
+            "type": "boolean",
+            "title": "Discrete"
+          },
+          "renderable": {
+            "type": "boolean",
+            "title": "Renderable"
+          },
+          "allowLossyCompression": {
+            "type": "boolean",
+            "title": "Allowlossycompression"
+          },
+          "channelMapping": {
+            "$ref": "#/components/schemas/ChannelMapping"
+          },
+          "mappedValues": {
+            "type": "integer",
+            "title": "Mappedvalues"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "format",
+          "components",
+          "name",
+          "unit",
+          "valueRange",
+          "integerScale",
+          "integerOffset",
+          "useNoValue",
+          "noValue",
+          "discrete",
+          "renderable",
+          "allowLossyCompression",
+          "channelMapping",
+          "mappedValues"
+        ],
+        "title": "ChannelDescriptor"
+      },
+      "ChannelMapping": {
+        "type": "string",
+        "enum": [
+          "Direct",
+          "PerTrace"
+        ],
+        "title": "ChannelMapping",
+        "description": "An enumeration."
+      },
+      "Components": {
+        "type": "string",
+        "enum": [
+          "Components_1",
+          "Components_2",
+          "Components_4"
+        ],
+        "title": "Components",
+        "description": "An enumeration."
+      },
+      "CompressionMethod": {
+        "type": "string",
+        "enum": [
+          "Wavelet",
+          "WaveletLossless",
+          "None",
+          "RLE",
+          "Zip"
+        ],
+        "title": "CompressionMethod",
+        "description": "An enumeration."
+      },
+      "CreatePluginRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Plugin name to be added"
+          },
+          "requireFullRealization": {
+            "type": "boolean",
+            "title": "Requirefullrealization",
+            "description": "When True the plugin will require a full realization in batch"
+          },
+          "position": {
+            "$ref": "#/components/schemas/NodePosition"
+          },
+          "properties": {
+            "type": "object",
+            "title": "Properties",
+            "description": "Plugin parameters key/value dictionary",
+            "default": {}
+          },
+          "attributes": {
+            "type": "object",
+            "title": "Attributes",
+            "description": "Attributes key/value dictionary",
+            "default": {}
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreatePluginRequest"
+      },
+      "CreatePluginResponse": {
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/WorkflowBuilderNode"
+          },
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node",
+          "workflowRevision"
+        ],
+        "title": "CreatePluginResponse"
+      },
+      "CreatePluginSetRequest": {
+        "properties": {
+          "pluginSetInfo": {
+            "items": {
+              "$ref": "#/components/schemas/CreatePluginRequest"
+            },
+            "type": "array",
+            "title": "Pluginsetinfo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pluginSetInfo"
+        ],
+        "title": "CreatePluginSetRequest"
+      },
+      "CreatePluginSetResponse": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBuilderNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nodes",
+          "workflowRevision"
+        ],
+        "title": "CreatePluginSetResponse"
+      },
+      "CreateWorkflowRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^.*\\S+.*$",
+            "title": "Name",
+            "description": "Workflow name"
+          },
+          "serializedWorkflow": {
+            "type": "string",
+            "title": "Serializedworkflow",
+            "description": "Initial workflow state"
+          },
+          "skipHistory": {
+            "type": "boolean",
+            "title": "Skiphistory",
+            "description": "Delete workflow history and only store serialized state",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateWorkflowRequest"
+      },
+      "DataFlowObjectType": {
+        "type": "string",
+        "enum": [
+          "VDS",
+          "Shape",
+          "Property"
+        ],
+        "title": "DataFlowObjectType",
+        "description": "An enumeration."
+      },
+      "DimensionGroup": {
+        "type": "string",
+        "enum": [
+          "Dimensions_01",
+          "Dimensions_02",
+          "Dimensions_03",
+          "Dimensions_04",
+          "Dimensions_05",
+          "Dimensions_12",
+          "Dimensions_13",
+          "Dimensions_14",
+          "Dimensions_15",
+          "Dimensions_23",
+          "Dimensions_24",
+          "Dimensions_25",
+          "Dimensions_34",
+          "Dimensions_35",
+          "Dimensions_45",
+          "Dimensions_012",
+          "Dimensions_013",
+          "Dimensions_014",
+          "Dimensions_015",
+          "Dimensions_023",
+          "Dimensions_024",
+          "Dimensions_025",
+          "Dimensions_034",
+          "Dimensions_035",
+          "Dimensions_045",
+          "Dimensions_123",
+          "Dimensions_124",
+          "Dimensions_125",
+          "Dimensions_134",
+          "Dimensions_135",
+          "Dimensions_145",
+          "Dimensions_234",
+          "Dimensions_235",
+          "Dimensions_245",
+          "Dimensions_345"
+        ],
+        "title": "DimensionGroup",
+        "description": "An enumeration."
+      },
+      "Format": {
+        "type": "string",
+        "enum": [
+          "Format_1Bit",
+          "Format_R32",
+          "Format_R64",
+          "Format_U8",
+          "Format_U16",
+          "Format_U32",
+          "Format_U64"
+        ],
+        "title": "Format",
+        "description": "An enumeration."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ImplicitTopology": {
+        "type": "string",
+        "enum": [
+          "None",
+          "Points",
+          "Heightmap",
+          "CubeGrid"
+        ],
+        "title": "ImplicitTopology",
+        "description": "An enumeration."
+      },
+      "InputDescriptor": {
+        "properties": {
+          "inputType": {
+            "type": "string",
+            "title": "Inputtype"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "optionalInput": {
+            "type": "boolean",
+            "title": "Optionalinput"
+          },
+          "visibleName": {
+            "type": "string",
+            "title": "Visiblename"
+          },
+          "processorPreference": {
+            "type": "string",
+            "title": "Processorpreference"
+          },
+          "requiresDataForConfiguration": {
+            "type": "boolean",
+            "title": "Requiresdataforconfiguration"
+          },
+          "requiresMetadataForConfiguration": {
+            "type": "boolean",
+            "title": "Requiresmetadataforconfiguration"
+          },
+          "propertyType": {
+            "type": "string",
+            "title": "Propertytype"
+          },
+          "unrollActiveElementSet": {
+            "type": "boolean",
+            "title": "Unrollactiveelementset"
+          },
+          "allowConversion": {
+            "type": "boolean",
+            "title": "Allowconversion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inputType",
+          "name",
+          "description",
+          "optionalInput",
+          "visibleName"
+        ],
+        "title": "InputDescriptor"
+      },
+      "IntersectionPolylineForHorizonResponse": {
+        "properties": {
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          },
+          "axisAlignedPlaneXY": {
+            "$ref": "#/components/schemas/WorkflowBuilderNode"
+          },
+          "axisAlignedPlaneXZ": {
+            "$ref": "#/components/schemas/WorkflowBuilderNode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflowRevision",
+          "axisAlignedPlaneXY",
+          "axisAlignedPlaneXZ"
+        ],
+        "title": "IntersectionPolylineForHorizonResponse"
+      },
+      "LODLevel": {
+        "type": "string",
+        "enum": [
+          "LODLevels_None",
+          "LODLevels_0",
+          "LODLevels_1",
+          "LODLevels_2",
+          "LODLevels_3",
+          "LODLevels_4",
+          "LODLevels_5",
+          "LODLevels_6",
+          "LODLevels_7",
+          "LODLevels_8",
+          "LODLevels_9",
+          "LODLevels_10",
+          "LODLevels_11",
+          "LODLevels_12"
+        ],
+        "title": "LODLevel",
+        "description": "An enumeration."
+      },
+      "Layer": {
+        "properties": {
+          "layerName": {
+            "type": "string",
+            "pattern": "^(.*)(Dimensions_[0-9]+)LOD([0-9]+)+$",
+            "title": "Layername"
+          },
+          "channelName": {
+            "type": "string",
+            "title": "Channelname"
+          },
+          "dimensionGroup": {
+            "$ref": "#/components/schemas/DimensionGroup"
+          },
+          "lod": {
+            "type": "integer",
+            "title": "Lod"
+          },
+          "produceStatus": {
+            "$ref": "#/components/schemas/ProduceStatus"
+          },
+          "compressionMethod": {
+            "$ref": "#/components/schemas/CompressionMethod"
+          },
+          "compressionTolerance": {
+            "type": "number",
+            "title": "Compressiontolerance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layerName",
+          "channelName",
+          "dimensionGroup",
+          "lod",
+          "produceStatus",
+          "compressionMethod",
+          "compressionTolerance"
+        ],
+        "title": "Layer"
+      },
+      "LayoutDescriptor": {
+        "properties": {
+          "brickSize": {
+            "$ref": "#/components/schemas/BrickSize"
+          },
+          "brickSize2DMultiplier": {
+            "type": "integer",
+            "title": "Bricksize2Dmultiplier"
+          },
+          "negativeMargin": {
+            "type": "integer",
+            "title": "Negativemargin"
+          },
+          "positiveMargin": {
+            "type": "integer",
+            "title": "Positivemargin"
+          },
+          "lodLevels": {
+            "$ref": "#/components/schemas/LODLevel"
+          },
+          "create2DLODs": {
+            "type": "boolean",
+            "title": "Create2Dlods"
+          },
+          "forceFullResolutionDimension": {
+            "type": "boolean",
+            "title": "Forcefullresolutiondimension"
+          },
+          "fullResolutionDimension": {
+            "type": "integer",
+            "title": "Fullresolutiondimension"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "brickSize",
+          "brickSize2DMultiplier",
+          "negativeMargin",
+          "positiveMargin",
+          "lodLevels",
+          "create2DLODs",
+          "forceFullResolutionDimension",
+          "fullResolutionDimension"
+        ],
+        "title": "LayoutDescriptor"
+      },
+      "MetadataItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "type": {
+            "$ref": "#/components/schemas/MetadataType"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "category",
+          "type"
+        ],
+        "title": "MetadataItem"
+      },
+      "MetadataType": {
+        "type": "string",
+        "enum": [
+          "Int",
+          "IntVector2",
+          "IntVector3",
+          "IntVector4",
+          "Float",
+          "FloatVector2",
+          "FloatVector3",
+          "FloatVector4",
+          "Double",
+          "DoubleVector2",
+          "DoubleVector3",
+          "DoubleVector4",
+          "String",
+          "BLOB"
+        ],
+        "title": "MetadataType",
+        "description": "An enumeration."
+      },
+      "NodePosition": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "NodePosition"
+      },
+      "PatchPluginRequest": {
+        "properties": {
+          "position": {
+            "$ref": "#/components/schemas/NodePosition"
+          },
+          "properties": {
+            "type": "object",
+            "title": "Properties",
+            "description": "Plugin parameters key/value dictionary"
+          },
+          "attributes": {
+            "type": "object",
+            "title": "Attributes",
+            "description": "Workflow node attributes key/value dictionary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PatchPluginRequest"
+      },
+      "PatchPluginResponse": {
+        "properties": {
+          "jsonSchema": {
+            "$ref": "#/components/schemas/PluginJSONSchema"
+          },
+          "attributesJSONSchema": {
+            "$ref": "#/components/schemas/PluginJSONSchema"
+          },
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "jsonSchema",
+          "attributesJSONSchema",
+          "workflowRevision"
+        ],
+        "title": "PatchPluginResponse"
+      },
+      "PluginDetails": {
+        "properties": {
+          "jsonSchema": {
+            "$ref": "#/components/schemas/PluginJSONSchema"
+          },
+          "inputVDSCount": {
+            "type": "integer",
+            "title": "Inputvdscount"
+          },
+          "inputShapeCount": {
+            "type": "integer",
+            "title": "Inputshapecount"
+          },
+          "inputPropertiesCount": {
+            "type": "integer",
+            "title": "Inputpropertiescount"
+          },
+          "inputDescriptors": {
+            "items": {
+              "$ref": "#/components/schemas/InputDescriptor"
+            },
+            "type": "array",
+            "title": "Inputdescriptors"
+          },
+          "dataFlowObjectType": {
+            "$ref": "#/components/schemas/DataFlowObjectType"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "jsonSchema",
+          "inputVDSCount",
+          "inputShapeCount",
+          "inputPropertiesCount",
+          "inputDescriptors",
+          "dataFlowObjectType"
+        ],
+        "title": "PluginDetails"
+      },
+      "PluginInfo": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "internalName": {
+            "type": "string",
+            "title": "Internalname"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pluginType": {
+            "type": "string",
+            "title": "Plugintype"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "description",
+          "internalName",
+          "name",
+          "pluginType"
+        ],
+        "title": "PluginInfo"
+      },
+      "PluginInstanceInfo": {
+        "properties": {
+          "availableDimensionGroups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Availabledimensiongroups"
+          },
+          "defaultDimensionGroup": {
+            "type": "string",
+            "title": "Defaultdimensiongroup"
+          },
+          "currentCompressionMethod": {
+            "$ref": "#/components/schemas/CompressionMethod"
+          },
+          "currentCompressionTolerance": {
+            "type": "number",
+            "title": "Currentcompressiontolerance"
+          },
+          "jsonSchema": {
+            "$ref": "#/components/schemas/PluginJSONSchema"
+          },
+          "dataFlowObjectType": {
+            "$ref": "#/components/schemas/DataFlowObjectType"
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "errorString": {
+            "type": "string",
+            "title": "Errorstring"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "availableDimensionGroups",
+          "defaultDimensionGroup",
+          "currentCompressionMethod",
+          "currentCompressionTolerance",
+          "jsonSchema",
+          "dataFlowObjectType",
+          "connected",
+          "errorString"
+        ],
+        "title": "PluginInstanceInfo"
+      },
+      "PluginInstanceURLResponse": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "PluginInstanceURLResponse"
+      },
+      "PluginJSONSchema": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "properties": {
+            "type": "object",
+            "title": "Properties"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "properties"
+        ],
+        "title": "PluginJSONSchema"
+      },
+      "PluginRequestBaseVDSParameters": {
+        "properties": {
+          "baseVDSParameters": {
+            "$ref": "#/components/schemas/BaseVDSParameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "baseVDSParameters"
+        ],
+        "title": "PluginRequestBaseVDSParameters"
+      },
+      "PluginRequestMetadata": {
+        "properties": {
+          "metadataItems": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataItem"
+            },
+            "type": "array",
+            "title": "Metadataitems"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metadataItems"
+        ],
+        "title": "PluginRequestMetadata"
+      },
+      "ProduceStatus": {
+        "type": "string",
+        "enum": [
+          "Unavailable",
+          "Remapped",
+          "Normal"
+        ],
+        "title": "ProduceStatus",
+        "description": "An enumeration."
+      },
+      "ProjectGraph": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBuilderEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBuilderNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "ui": {
+            "$ref": "#/components/schemas/WorkflowBuilderUI"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "edges",
+          "nodes"
+        ],
+        "title": "ProjectGraph"
+      },
+      "PropertyDataLayout": {
+        "properties": {
+          "metadata": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataItem"
+            },
+            "type": "array",
+            "title": "Metadata"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyPart"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "title": "PropertyDataLayout"
+      },
+      "PropertyPart": {
+        "properties": {
+          "actualMaxValue": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Actualmaxvalue"
+          },
+          "actualMinValue": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Actualminvalue"
+          },
+          "actualValueRangesValid": {
+            "type": "boolean",
+            "title": "Actualvaluerangesvalid"
+          },
+          "elementCount": {
+            "type": "integer",
+            "title": "Elementcount"
+          },
+          "noValue": {
+            "type": "number",
+            "title": "Novalue"
+          },
+          "propertyType": {
+            "$ref": "#/components/schemas/PropertyType"
+          },
+          "sizeX": {
+            "type": "integer",
+            "title": "Sizex"
+          },
+          "sizeY": {
+            "type": "integer",
+            "title": "Sizey"
+          },
+          "vectorCount": {
+            "type": "integer",
+            "title": "Vectorcount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actualMaxValue",
+          "actualMinValue",
+          "actualValueRangesValid",
+          "elementCount",
+          "noValue",
+          "propertyType",
+          "sizeX",
+          "sizeY",
+          "vectorCount"
+        ],
+        "title": "PropertyPart"
+      },
+      "PropertyType": {
+        "type": "string",
+        "enum": [
+          "Int8",
+          "Int16",
+          "Int32",
+          "Int64",
+          "UInt8",
+          "UInt16",
+          "UInt32",
+          "UInt64",
+          "Float",
+          "Double",
+          "Bool"
+        ],
+        "title": "PropertyType",
+        "description": "An enumeration."
+      },
+      "ScaleOutJSONResponse": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "ScaleOutJSONResponse"
+      },
+      "ShapeDataLayout": {
+        "properties": {
+          "metadata": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataItem"
+            },
+            "type": "array",
+            "title": "Metadata"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ShapePart"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "properties": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyDataLayout"
+            },
+            "type": "array",
+            "title": "Properties"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metadata",
+          "parts",
+          "properties"
+        ],
+        "title": "ShapeDataLayout"
+      },
+      "ShapePart": {
+        "properties": {
+          "boundingBoxMin": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Boundingboxmin"
+          },
+          "boundingBoxMax": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Boundingboxmax"
+          },
+          "implicitTopology": {
+            "$ref": "#/components/schemas/ImplicitTopology"
+          },
+          "heightmapOrigin": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Heightmaporigin"
+          },
+          "heightmapSize": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Heightmapsize"
+          },
+          "heightmapUnitStepI": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Heightmapunitstepi"
+          },
+          "heightmapUnitStepJ": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Heightmapunitstepj"
+          },
+          "heightmapUnitStepK": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Heightmapunitstepk"
+          },
+          "cubeGridSize": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cubegridsize"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "boundingBoxMin",
+          "boundingBoxMax",
+          "implicitTopology"
+        ],
+        "title": "ShapePart"
+      },
+      "SignIDRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9A-F]+$",
+            "title": "Id",
+            "description": "ID to sign. It's usually ScopedID or WorkflowID"
+          },
+          "timeout": {
+            "type": "string",
+            "pattern": "^((\\d+?)d)?((\\d+?)h)?((\\d+?)m)?((\\d+?)s)?$",
+            "title": "Timeout",
+            "description": "Signature timeout in format like: '8h'"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "timeout"
+        ],
+        "title": "SignIDRequest"
+      },
+      "SignIDResponse": {
+        "properties": {
+          "e": {
+            "type": "string",
+            "title": "E"
+          },
+          "st": {
+            "type": "string",
+            "title": "St"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "e",
+          "st"
+        ],
+        "title": "SignIDResponse"
+      },
+      "SignerInfo": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "SignerInfo"
+      },
+      "UpdateWorkflowRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^.*\\S+.*$",
+            "title": "Name",
+            "description": "Workflow name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "UpdateWorkflowRequest"
+      },
+      "VDSInformation": {
+        "properties": {
+          "compressedByteCount": {
+            "type": "integer",
+            "title": "Compressedbytecount"
+          },
+          "creationTime": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Creationtime"
+          },
+          "creatorApplication": {
+            "type": "string",
+            "title": "Creatorapplication"
+          },
+          "creatorApplicationVersion": {
+            "type": "string",
+            "title": "Creatorapplicationversion"
+          },
+          "dataFormatVersion": {
+            "type": "string",
+            "title": "Dataformatversion"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "objectID": {
+            "type": "string",
+            "title": "Objectid"
+          },
+          "objectStoreVersion": {
+            "type": "string",
+            "title": "Objectstoreversion"
+          },
+          "persistentID": {
+            "type": "string",
+            "title": "Persistentid"
+          },
+          "prefix": {
+            "type": "string",
+            "title": "Prefix"
+          },
+          "uncompressedByteCount": {
+            "type": "integer",
+            "title": "Uncompressedbytecount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "compressedByteCount",
+          "creationTime",
+          "creatorApplication",
+          "creatorApplicationVersion",
+          "dataFormatVersion",
+          "name",
+          "objectID",
+          "objectStoreVersion",
+          "persistentID",
+          "prefix",
+          "uncompressedByteCount"
+        ],
+        "title": "VDSInformation"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VolumeDataLayout": {
+        "properties": {
+          "layoutDescriptor": {
+            "$ref": "#/components/schemas/LayoutDescriptor"
+          },
+          "axisDescriptors": {
+            "items": {
+              "$ref": "#/components/schemas/AxisDescriptor"
+            },
+            "type": "array",
+            "title": "Axisdescriptors"
+          },
+          "channelDescriptors": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelDescriptor"
+            },
+            "type": "array",
+            "title": "Channeldescriptors"
+          },
+          "metadata": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataItem"
+            },
+            "type": "array",
+            "title": "Metadata"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layoutDescriptor",
+          "axisDescriptors",
+          "channelDescriptors",
+          "metadata"
+        ],
+        "title": "VolumeDataLayout"
+      },
+      "WorkflowBuilderEdge": {
+        "properties": {
+          "sourceScopedID": {
+            "type": "string",
+            "title": "Sourcescopedid"
+          },
+          "destinationScopedID": {
+            "type": "string",
+            "title": "Destinationscopedid"
+          },
+          "destinationInputDescriptorID": {
+            "type": "string",
+            "title": "Destinationinputdescriptorid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sourceScopedID",
+          "destinationScopedID"
+        ],
+        "title": "WorkflowBuilderEdge"
+      },
+      "WorkflowBuilderEdgeSet": {
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowBuilderEdge"
+            },
+            "type": "array",
+            "title": "Nodes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nodes"
+        ],
+        "title": "WorkflowBuilderEdgeSet"
+      },
+      "WorkflowBuilderNode": {
+        "properties": {
+          "fullRealizationFlag": {
+            "type": "boolean",
+            "title": "Fullrealizationflag"
+          },
+          "inputsCount": {
+            "type": "integer",
+            "title": "Inputscount"
+          },
+          "inputDescriptors": {
+            "items": {
+              "$ref": "#/components/schemas/InputDescriptor"
+            },
+            "type": "array",
+            "title": "Inputdescriptors"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "outputsCount": {
+            "type": "integer",
+            "title": "Outputscount"
+          },
+          "pluginInfo": {
+            "$ref": "#/components/schemas/PluginInfo"
+          },
+          "scopedID": {
+            "type": "string",
+            "title": "Scopedid"
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "errorString": {
+            "type": "string",
+            "title": "Errorstring"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "inputsCount",
+          "inputDescriptors",
+          "name",
+          "outputsCount",
+          "pluginInfo",
+          "scopedID",
+          "connected",
+          "errorString"
+        ],
+        "title": "WorkflowBuilderNode"
+      },
+      "WorkflowBuilderUI": {
+        "properties": {
+          "nodePositions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NodePosition"
+            },
+            "type": "object",
+            "title": "Nodepositions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "nodePositions"
+        ],
+        "title": "WorkflowBuilderUI"
+      },
+      "WorkflowBuilderWorkflowInstanceRecord": {
+        "properties": {
+          "latestWorkflowRevision": {
+            "type": "integer",
+            "title": "Latestworkflowrevision"
+          },
+          "workflowID": {
+            "type": "string",
+            "title": "Workflowid"
+          },
+          "workflowName": {
+            "type": "string",
+            "title": "Workflowname"
+          },
+          "internal": {
+            "type": "boolean",
+            "title": "Internal"
+          },
+          "skipHistory": {
+            "type": "boolean",
+            "title": "Skiphistory"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "latestWorkflowRevision",
+          "workflowID",
+          "workflowName",
+          "internal",
+          "skipHistory"
+        ],
+        "title": "WorkflowBuilderWorkflowInstanceRecord"
+      },
+      "WorkflowRevisionResponse": {
+        "properties": {
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflowRevision"
+        ],
+        "title": "WorkflowRevisionResponse"
+      },
+      "WorkflowStateResponse": {
+        "properties": {
+          "workflow": {
+            "$ref": "#/components/schemas/ProjectGraph"
+          },
+          "workflowName": {
+            "type": "string",
+            "title": "Workflowname"
+          },
+          "workflowRevision": {
+            "type": "integer",
+            "title": "Workflowrevision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "workflow",
+          "workflowName",
+          "workflowRevision"
+        ],
+        "title": "WorkflowStateResponse"
+      }
+    }
+  }
+}

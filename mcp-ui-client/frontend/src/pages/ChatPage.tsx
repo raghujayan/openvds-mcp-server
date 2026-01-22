@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Box, Map } from 'lucide-react';
+import { Box, Map, Zap } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
 import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel } from '../components';
@@ -9,12 +9,13 @@ import { SystemStatusPanel } from '../components/SystemStatusPanel';
 import { ScaleOutConfig } from '../components/ScaleOutConfig';
 import { VisualizationPanel } from '../components/VisualizationPanel';
 import { MapPanel } from '../components/MapPanel';
+import { ScaleOutPanel } from '../components/ScaleOutPanel';
 import { ResizableSplitter } from '../components/ResizableSplitter';
 import { SliceData } from '../components/3d/SeismicCanvas';
 import { SurveyBounds } from '../components/3d/SliceControls';
 
 // Type for right panel view mode
-type RightPanelView = 'none' | '3d' | 'map';
+type RightPanelView = 'none' | '3d' | 'map' | 'scaleout';
 
 // API base URL
 const API_BASE = 'http://localhost:8000';
@@ -35,6 +36,7 @@ export default function ChatPage() {
   const [isStatusPanelOpen, setIsStatusPanelOpen] = useState(false);
   const [isVizPanelOpen, setIsVizPanelOpen] = useState(false);
   const [isMapPanelOpen, setIsMapPanelOpen] = useState(false);
+  const [isScaleOutPanelOpen, setIsScaleOutPanelOpen] = useState(false);
   const [rightPanelWidth, setRightPanelWidth] = useState(50); // percentage
   const [rightPanelView, setRightPanelView] = useState<RightPanelView>('none');
   const [activeSlices, setActiveSlices] = useState<SliceData[]>([]);
@@ -1447,6 +1449,7 @@ export default function ChatPage() {
                     setRightPanelView('map');
                     setIsMapPanelOpen(true);
                     setIsVizPanelOpen(false);
+                    setIsScaleOutPanelOpen(false);
                   }
                 }}
                 style={{
@@ -1478,6 +1481,7 @@ export default function ChatPage() {
                     setRightPanelView('3d');
                     setIsVizPanelOpen(true);
                     setIsMapPanelOpen(false);
+                    setIsScaleOutPanelOpen(false);
                   }
                 }}
                 style={{
@@ -1497,6 +1501,38 @@ export default function ChatPage() {
               >
                 <Box size={16} />
                 3D {activeSlices.length > 0 && `(${activeSlices.length})`}
+              </button>
+
+              {/* ScaleOut Toggle */}
+              <button
+                onClick={() => {
+                  if (rightPanelView === 'scaleout') {
+                    setRightPanelView('none');
+                    setIsScaleOutPanelOpen(false);
+                  } else {
+                    setRightPanelView('scaleout');
+                    setIsScaleOutPanelOpen(true);
+                    setIsVizPanelOpen(false);
+                    setIsMapPanelOpen(false);
+                  }
+                }}
+                style={{
+                  padding: '6px 12px',
+                  backgroundColor: rightPanelView === 'scaleout' ? '#1976d2' : 'transparent',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: rightPanelView === 'scaleout' ? '#fff' : '#9ca3af',
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s'
+                }}
+                title="ScaleOut - Seismic processing workflows"
+              >
+                <Zap size={16} />
+                ScaleOut
               </button>
             </div>
 
@@ -1553,7 +1589,7 @@ export default function ChatPage() {
             overflowY: 'auto',
             overflowX: 'hidden',
             padding: '16px 24px',
-            marginRight: (isVizPanelOpen || isMapPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for right panel
+            marginRight: (isVizPanelOpen || isMapPanelOpen || isScaleOutPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for right panel
             transition: 'margin-right 0.3s ease'
           }}>
           <div style={{ maxWidth: '896px', margin: '0 auto' }}>
@@ -1684,7 +1720,7 @@ export default function ChatPage() {
           borderTop: '1px solid rgba(255, 255, 255, 0.1)',
           padding: '16px 28px',
           flexShrink: 0,
-          marginRight: (isVizPanelOpen || isMapPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for panel
+          marginRight: (isVizPanelOpen || isMapPanelOpen || isScaleOutPanelOpen) ? `${rightPanelWidth}%` : '0', // Adjust width for panel
           transition: 'margin-right 0.3s ease'
         }}>
           <div style={{ maxWidth: '1024px', margin: '0 auto', width: '100%' }}>
@@ -1773,7 +1809,7 @@ export default function ChatPage() {
 
         {/* Resizable Splitter */}
         <ResizableSplitter
-          isOpen={isVizPanelOpen || isMapPanelOpen}
+          isOpen={isVizPanelOpen || isMapPanelOpen || isScaleOutPanelOpen}
           currentWidth={rightPanelWidth}
           minWidth={25}
           maxWidth={75}
@@ -1808,6 +1844,16 @@ export default function ChatPage() {
             console.log('Survey selected from map:', surveyId, surveyName);
             // TODO: In future, implement survey selection from Kibana via postMessage
           }}
+        />
+
+        {/* ScaleOut Workflow Panel */}
+        <ScaleOutPanel
+          isOpen={isScaleOutPanelOpen}
+          onClose={() => {
+            setIsScaleOutPanelOpen(false);
+            setRightPanelView('none');
+          }}
+          panelWidth={rightPanelWidth}
         />
       </div>
     </>

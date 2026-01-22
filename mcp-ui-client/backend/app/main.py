@@ -40,8 +40,8 @@ async def lifespan(app: FastAPI):
         client = await get_mcp_client()
         logger.info("MCP client initialized successfully")
     except Exception as e:
-        logger.error(f"Failed to initialize MCP client: {e}")
-        raise
+        logger.warning(f"MCP client not available (non-fatal): {e}")
+        # Don't raise - allow server to start for non-MCP endpoints (e.g., ScaleOut proxy)
 
     # Pre-load validation system to avoid blocking during requests
     try:
@@ -917,6 +917,348 @@ async def agent_status_websocket(websocket: WebSocket, session_id: Optional[str]
             await websocket.close()
         except:
             pass
+
+
+# ============================================================================
+# ScaleOut Full Reverse Proxy
+# ============================================================================
+
+import httpx
+from fastapi import Request, Response
+
+SCALEOUT_BASE_URL = "https://aws-tanmoy-hackathon.cloud.bluware.com"
+SCALEOUT_AUTH = ("scaleout", "thebest")
+
+# Create fresh httpx client for each request (avoid stale connections)
+async def get_scaleout_client():
+    return httpx.AsyncClient(
+        verify=False,
+        timeout=60.0,
+        auth=SCALEOUT_AUTH,
+        follow_redirects=True
+    )
+
+
+@app.get("/scaleout")
+@app.get("/scaleout/")
+async def scaleout_root(request: Request):
+    """Redirect to the workflow page"""
+    return await scaleout_proxy(request, "")
+
+
+# Also proxy /api/v1/* for ScaleOut since the JS uses absolute paths
+@app.api_route("/api/v1/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+async def scaleout_api_proxy(request: Request, path: str):
+    """Proxy ScaleOut API calls (the JS uses absolute /api/v1/ paths)"""
+    return await scaleout_proxy(request, f"api/v1/{path}")
+
+
+# WebSocket proxy for ScaleOut notifications
+import websockets
+import ssl
+
+@app.websocket("/api/v1/notifications")
+@app.websocket("/api/v1/notifications/{workflow_id}")
+@app.websocket("/scaleout/api/v1/notifications")
+@app.websocket("/scaleout/api/v1/notifications/{workflow_id}")
+async def scaleout_notifications_ws_proxy(websocket: WebSocket, workflow_id: str = None):
+    """Proxy WebSocket connections to ScaleOut notifications"""
+    ws_path = "api/v1/notifications"
+    if workflow_id:
+        ws_path += f"/{workflow_id}"
+    await _proxy_websocket(websocket, ws_path)
+
+
+@app.websocket("/api/v1/compute/{path:path}")
+@app.websocket("/scaleout/api/v1/compute/{path:path}")
+async def scaleout_compute_ws_proxy(websocket: WebSocket, path: str = ""):
+    """Proxy WebSocket connections to ScaleOut compute endpoints"""
+    ws_path = f"api/v1/compute/{path}"
+    await _proxy_websocket(websocket, ws_path)
+
+
+async def _proxy_websocket(websocket: WebSocket, ws_path: str):
+    """Generic WebSocket proxy to ScaleOut"""
+    await websocket.accept()
+
+    # Create basic auth header
+    import base64
+    auth_str = base64.b64encode(f"{SCALEOUT_AUTH[0]}:{SCALEOUT_AUTH[1]}".encode()).decode()
+    headers = {"Authorization": f"Basic {auth_str}"}
+
+    # Connect to ScaleOut WebSocket
+    target_url = f"wss://aws-tanmoy-hackathon.cloud.bluware.com/{ws_path}"
+    ssl_context = ssl.create_default_context()
+    ssl_context.check_hostname = False
+    ssl_context.verify_mode = ssl.CERT_NONE
+
+    logger.info(f"WebSocket proxy connecting to: {target_url}")
+
+    try:
+        async with websockets.connect(target_url, additional_headers=headers, ssl=ssl_context) as ws_server:
+            async def forward_to_client():
+                try:
+                    async for message in ws_server:
+                        await websocket.send_text(message)
+                except Exception:
+                    pass
+
+            async def forward_to_server():
+                try:
+                    while True:
+                        data = await websocket.receive_text()
+                        await ws_server.send(data)
+                except Exception:
+                    pass
+
+            # Run both directions concurrently
+            await asyncio.gather(forward_to_client(), forward_to_server())
+    except Exception as e:
+        logger.warning(f"WebSocket proxy error for {ws_path}: {e}")
+    finally:
+        try:
+            await websocket.close()
+        except:
+            pass
+
+
+@app.api_route("/scaleout/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+async def scaleout_proxy(request: Request, path: str = ""):
+    """
+    Full reverse proxy for ScaleOut - proxies all requests including HTML, JS, CSS, API calls.
+    This allows embedding the full ScaleOut UI in an iframe.
+    """
+    import urllib.parse
+
+    # Build target URL
+    target_url = f"{SCALEOUT_BASE_URL}/{path}"
+
+    # Rewrite query parameters: change localhost URLs back to ScaleOut
+    # This is needed because the frontend has rewritten URLs to localhost,
+    # but ScaleOut's backend needs to see its own URLs (especially for callbacks)
+    if request.query_params:
+        query_str = str(request.query_params)
+        # Reverse the URL rewriting for callback URLs
+        # workflowUpdatesNotificationURL and similar need to point to ScaleOut
+        query_str = query_str.replace(
+            urllib.parse.quote("ws://localhost:8000", safe=""),
+            urllib.parse.quote("wss://aws-tanmoy-hackathon.cloud.bluware.com", safe="")
+        )
+        query_str = query_str.replace(
+            urllib.parse.quote("http://localhost:8000", safe=""),
+            urllib.parse.quote("https://aws-tanmoy-hackathon.cloud.bluware.com", safe="")
+        )
+        # Also handle non-encoded versions
+        query_str = query_str.replace("ws://localhost:8000", "wss://aws-tanmoy-hackathon.cloud.bluware.com")
+        query_str = query_str.replace("http://localhost:8000", "https://aws-tanmoy-hackathon.cloud.bluware.com")
+        target_url += f"?{query_str}"
+
+    # Get request body for POST/PUT/PATCH
+    body = None
+    if request.method in ["POST", "PUT", "PATCH"]:
+        body = await request.body()
+
+    # Forward headers (excluding host)
+    headers = {}
+    for key, value in request.headers.items():
+        if key.lower() not in ["host", "authorization"]:
+            headers[key] = value
+
+    try:
+        # Make proxied request with proper client lifecycle
+        async with httpx.AsyncClient(verify=False, timeout=60.0, auth=SCALEOUT_AUTH, follow_redirects=True) as client:
+            response = await client.request(
+                method=request.method,
+                url=target_url,
+                headers=headers,
+                content=body
+            )
+
+            # Build response headers (excluding some that cause issues)
+            resp_headers = {}
+            for key, value in response.headers.items():
+                if key.lower() not in ["content-encoding", "content-length", "transfer-encoding",
+                                        "x-frame-options", "content-security-policy"]:
+                    resp_headers[key] = value
+
+            # Get content type
+            content_type = response.headers.get("content-type", "application/octet-stream")
+
+            # For text-based responses, rewrite URLs to go through proxy
+            content = response.content
+            is_text = any(t in content_type for t in ["text/", "application/json", "application/javascript"])
+
+            if is_text:
+                text = content.decode("utf-8", errors="replace")
+
+                # For HTML, inject base tag and window.open interceptor
+                if "text/html" in content_type:
+                    # Determine correct base href based on path
+                    # viewer3d has its own assets, so needs different base
+                    if path.startswith("viewer3d"):
+                        base_href = "/scaleout/viewer3d/"
+                    else:
+                        base_href = "/scaleout/"
+
+                    # Inject script to intercept window.open and keep navigation in iframe
+                    # Using string concatenation to avoid f-string issues with JS curly braces
+                    intercept_script = '''
+    <base href="''' + base_href + '''">
+    <script>
+    (function() {
+        console.log('[ScaleOut Proxy] Installing popup interceptor');
+
+        // Intercept window.open - redirect ALL opens to navigate in same window
+        var _originalOpen = window.open;
+        window.open = function(url, target, features) {
+            console.log('[ScaleOut Proxy] Intercepted window.open:', url);
+            if (url) {
+                // Navigate in same window instead of opening popup
+                window.location.href = url;
+                return window;
+            }
+            return _originalOpen.apply(window, arguments);
+        };
+
+        // Patch it again after a delay in case bundle.js overwrites it
+        setTimeout(function() {
+            var _open2 = window.open;
+            window.open = function(url, target, features) {
+                console.log('[ScaleOut Proxy] Intercepted window.open (delayed):', url);
+                if (url) {
+                    window.location.href = url;
+                    return window;
+                }
+                return _open2.apply(window, arguments);
+            };
+        }, 1000);
+
+        // Intercept link clicks with target="_blank"
+        document.addEventListener('click', function(e) {
+            var link = e.target.closest('a');
+            if (link && (link.target === '_blank' || link.target === '_new')) {
+                console.log('[ScaleOut Proxy] Intercepted link click:', link.href);
+                e.preventDefault();
+                e.stopPropagation();
+                if (link.href) {
+                    window.location.href = link.href;
+                }
+                return false;
+            }
+        }, true);
+
+        // Also intercept form submissions with target="_blank"
+        document.addEventListener('submit', function(e) {
+            var form = e.target;
+            if (form && (form.target === '_blank' || form.target === '_new')) {
+                console.log('[ScaleOut Proxy] Intercepted form submit:', form.action);
+                e.preventDefault();
+                if (form.action) {
+                    window.location.href = form.action;
+                }
+            }
+        }, true);
+    })();
+    </script>'''
+                    if "<head>" in text:
+                        text = text.replace("<head>", '<head>' + intercept_script)
+                    elif "<HEAD>" in text:
+                        text = text.replace("<HEAD>", '<HEAD>' + intercept_script)
+
+                    # Also inject at end of body to catch any late-loaded scripts
+                    end_body_script = '''
+    <script>
+    // Re-patch window.open at end of body in case bundle.js overwrote it
+    (function() {
+        var _origOpen = window.open;
+        window.open = function(url, target, features) {
+            console.log('[ScaleOut Proxy] End-of-body interceptor caught:', url);
+            if (url) {
+                window.location.href = url;
+                return window;
+            }
+            return _origOpen.apply(window, arguments);
+        };
+    })();
+    </script>'''
+                    if "</body>" in text:
+                        text = text.replace("</body>", end_body_script + '</body>')
+                    elif "</BODY>" in text:
+                        text = text.replace("</BODY>", end_body_script + '</BODY>')
+
+                # Rewrite ScaleOut URLs to go through proxy
+                # Strategy:
+                # - Non-encoded URLs: rewrite (for HTML, JS)
+                # - Single-encoded URLs: rewrite (for csURL parameter - browser needs to use our proxy)
+                # - Double-encoded URLs: DON'T rewrite (these are callback URLs that ScaleOut backend needs to reach)
+                import urllib.parse
+
+                # Non-encoded URLs (for HTML, JS)
+                text = text.replace("https://aws-tanmoy-hackathon.cloud.bluware.com", "http://localhost:8000")
+                text = text.replace("wss://aws-tanmoy-hackathon.cloud.bluware.com", "ws://localhost:8000")
+
+                # Single-encoded URLs (for csURL parameter in viewer URL)
+                text = text.replace(
+                    urllib.parse.quote("https://aws-tanmoy-hackathon.cloud.bluware.com", safe=""),
+                    urllib.parse.quote("http://localhost:8000", safe="")
+                )
+                text = text.replace(
+                    urllib.parse.quote("wss://aws-tanmoy-hackathon.cloud.bluware.com", safe=""),
+                    urllib.parse.quote("ws://localhost:8000", safe="")
+                )
+
+                # NOTE: We intentionally do NOT rewrite double-encoded URLs
+                # Those are callback URLs (like workflowUpdatesNotificationURL) that
+                # ScaleOut's backend servers need to reach directly
+
+                content = text.encode("utf-8")
+
+            return Response(
+                content=content,
+                status_code=response.status_code,
+                headers=resp_headers,
+                media_type=content_type
+            )
+
+    except httpx.ConnectError as e:
+        logger.error(f"ScaleOut proxy connection error to {target_url}: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"Cannot connect to ScaleOut: {type(e).__name__}")
+    except httpx.TimeoutException as e:
+        logger.error(f"ScaleOut proxy timeout for {target_url}: {e}")
+        raise HTTPException(status_code=504, detail=f"ScaleOut request timed out")
+    except httpx.HTTPError as e:
+        logger.error(f"ScaleOut proxy HTTP error for {target_url}: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"ScaleOut proxy error: {type(e).__name__}: {str(e) or 'Connection failed'}")
+    except Exception as e:
+        logger.error(f"ScaleOut proxy error for {target_url}: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {str(e) or 'Unknown error'}")
+
+
+# Keep the API-specific endpoints for direct programmatic access
+@app.get("/api/scaleout/workflows")
+async def get_scaleout_workflows():
+    """Proxy endpoint to fetch ScaleOut workflows"""
+    client = await get_scaleout_client()
+    try:
+        response = await client.get(f"{SCALEOUT_BASE_URL}/api/v1/workflows")
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as e:
+        logger.error(f"ScaleOut API error: {e}")
+        raise HTTPException(status_code=502, detail=f"ScaleOut API error: {str(e)}")
+
+
+@app.get("/api/scaleout/plugins")
+async def get_scaleout_plugins():
+    """Proxy endpoint to fetch ScaleOut plugins"""
+    client = await get_scaleout_client()
+    try:
+        response = await client.get(f"{SCALEOUT_BASE_URL}/api/v1/plugins")
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as e:
+        logger.error(f"ScaleOut API error: {e}")
+        raise HTTPException(status_code=502, detail=f"ScaleOut API error: {str(e)}")
 
 
 if __name__ == "__main__":
