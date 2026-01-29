@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Box, Map, Zap } from 'lucide-react';
+import { Box, Map, Zap, Settings } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel } from '../components';
+import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
-import { ScaleOutConfig } from '../components/ScaleOutConfig';
+
 import { VisualizationPanel } from '../components/VisualizationPanel';
 import { MapPanel } from '../components/MapPanel';
 import { ScaleOutPanel } from '../components/ScaleOutPanel';
@@ -37,6 +37,7 @@ export default function ChatPage() {
   const [isVizPanelOpen, setIsVizPanelOpen] = useState(false);
   const [isMapPanelOpen, setIsMapPanelOpen] = useState(false);
   const [isScaleOutPanelOpen, setIsScaleOutPanelOpen] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [rightPanelWidth, setRightPanelWidth] = useState(50); // percentage
   const [rightPanelView, setRightPanelView] = useState<RightPanelView>('none');
   const [activeSlices, setActiveSlices] = useState<SliceData[]>([]);
@@ -1422,13 +1423,6 @@ export default function ChatPage() {
               }}
             />
 
-            <ScaleOutConfig
-              onProfileChange={(profile) => {
-                console.log('Switched to compute profile:', profile.name);
-                // TODO: Update compute backend configuration
-              }}
-            />
-
             {/* Right Panel Toggles - Map and 3D View */}
             <div style={{ 
               display: 'flex', 
@@ -1535,6 +1529,34 @@ export default function ChatPage() {
                 ScaleOut
               </button>
             </div>
+
+            {/* Settings Button */}
+            <button
+              onClick={() => setIsSettingsModalOpen(true)}
+              style={{
+                padding: '8px',
+                backgroundColor: '#3a4149',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: '8px',
+                color: '#cedfe7',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#4a5259';
+                e.currentTarget.style.borderColor = '#cedfe7';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#3a4149';
+                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
+              }}
+              title="Settings - Configure DataHub and ScaleOut"
+            >
+              <Settings size={20} />
+            </button>
 
             {/* Status Button */}
             <button
@@ -1805,6 +1827,12 @@ export default function ChatPage() {
         <SystemStatusPanel
           isOpen={isStatusPanelOpen}
           onClose={() => setIsStatusPanelOpen(false)}
+        />
+
+        {/* Settings Modal */}
+        <SettingsModal
+          isOpen={isSettingsModalOpen}
+          onClose={() => setIsSettingsModalOpen(false)}
         />
 
         {/* Resizable Splitter */}

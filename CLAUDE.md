@@ -109,3 +109,257 @@ ScaleOut is integrated into the Bluware GeoAgent UI as a panel option alongside 
 - Only one panel (Map, 3D, or ScaleOut) can be open at a time
 - Panel is resizable via drag splitter
 - Supports fullscreen mode and external link to ScaleOut main UI
+
+## DataHub Integration
+
+DataHub is a data catalog and storage management service that provides access to VDS data providers.
+
+### Configuration
+
+All settings are configurable via the Settings modal (gear icon in header):
+- **DataHub URL**: `https://datahub-qa-uat-1-1-31.azure.bluware.com` (default)
+- **ScaleOut URL**: `https://aws-tanmoy-hackathon.cloud.bluware.com` (default)
+- **VDS Data Provider**: Configurable through DataHub integration
+
+Settings are persisted in `mcp-ui-client/backend/geoagent-settings.json`.
+
+### Settings API Endpoints
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/api/settings` | GET | Get all GeoAgent settings |
+| `/api/settings` | PUT | Update settings |
+| `/api/settings/datahub/providers` | GET | List DataHub data providers |
+| `/api/settings/datahub/test` | POST | Test DataHub connection |
+| `/api/settings/datahub/vds/{provider_id}` | GET | List VDS datasets in a provider |
+
+### DataHub API Endpoints (via Backend Client)
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/data-providers` | GET | List all data providers accessible to user |
+| `/request-data-list` | GET | List data items (VDS) from a data provider |
+| `/dp-creds` | POST | Get credentials for a data provider |
+
+### ScaleOut Tools with DataHub Integration
+
+New Claude tools added for DataHub integration:
+- `scaleout_list_data_providers` - List cloud storage locations (AWS S3, Azure containers)
+- `scaleout_list_vds_datasets` - List VDS datasets in a data provider
+- `scaleout_upload_vds` - Upload VDS from local storage to cloud via VDSCopy
+
+### Architecture
+
+```
+Settings UI (gear icon)
+    │
+    ├── DataHub URL configuration
+    └── Default data provider selection
+           │
+           ▼
+Backend DataHub Client (datahub_client.py)
+    │
+    ├── List data providers
+    ├── List VDS datasets
+    └── Get credentials for VDSCopy
+           │
+           ▼
+ScaleOut Tools (scaleout_tools.py)
+    │
+    ├── scaleout_list_data_providers
+    ├── scaleout_list_vds_datasets
+    ├── scaleout_upload_vds
+    └── scaleout_create_workflow (uses configured VDS base URL)
+```
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `backend/app/datahub_client.py` | Async client for DataHub API |
+| `backend/app/settings_store.py` | JSON-based settings persistence |
+| `backend/app/api/settings.py` | Settings API router |
+| `backend/geoagent-settings.json` | Persisted settings file |
+| `frontend/src/components/SettingsModal.tsx` | Settings UI modal |
+
+## Backend Core Services
+
+### ScaleOutClient (`scaleout_client.py`)
+Full async HTTP client for ScaleOut Launcher API with authentication.
+
+**Key Methods:**
+- `list_plugins()` / `get_plugin_details(internal_name)` - Plugin discovery
+- `list_workflows()` / `get_workflow(id)` / `create_workflow(name)` / `delete_workflow(id)`
+- `add_plugin_to_workflow()` / `update_plugin_instance()` / `delete_plugin_instance()`
+- `connect_plugins()` / `disconnect_plugins()` - DAG management
+- `get_plugin_signed_url()` - Secure data access
+- `add_remote_vds()` - Helper to add Remote VDS plugin
+- `create_processing_chain()` - Build connected plugin sequence
+
+**Singleton:** `get_scaleout_client()` returns cached instance
+
+### DataHubClient (`datahub_client.py`)
+Async client for DataHub API to access cloud data providers.
+
+**Key Methods:**
+- `list_data_providers()` - Get accessible S3/Azure storage locations
+- `list_vds_datasets(dp_id, path)` - List VDS datasets (identified by VolumeDataLayout.json)
+- `get_vds_url(dp_id, vds_path)` - Get full URL for VDS
+- `get_credentials(dp_id)` - Get access credentials
+- `test_connection()` - Verify connectivity
+
+**Singleton:** `get_datahub_client()` / `reset_datahub_client()` after settings change
+
+### JobTracker (`job_tracker.py`)
+In-memory job tracking for background operations (VDSCopy uploads).
+
+**States:** `PENDING` → `RUNNING` → `COMPLETED` / `FAILED` / `CANCELLED`
+
+**Key Methods:**
+- `create_job(job_type, params)` → returns job_id
+- `start_job(job_id)` / `update_progress(job_id, progress, message)`
+- `complete_job(job_id, result)` / `fail_job(job_id, error)`
+- `get_status(job_id)` / `list_jobs(status, job_type)`
+
+### VDSCopyRunner (`vdscopy_runner.py`)
+Orchestrates VDSCopy tool in Docker container for cloud uploads.
+
+**Key Methods:**
+- `copy_to_object_store(source_path, dest_url, progress_callback)` - Run upload with progress
+- `check_vdscopy_available()` - Verify VDSCopy in container
+
+**Path Translation:**
+- `/Volumes/FATSO/VDS` → `/mnt/fatso`
+- `/Volumes/Hue/Datasets/VDS` → `/mnt/hue`
+
+### VDSObjectStoreManager (`vds_object_store.py`)
+Manages VDS availability in cloud object stores.
+
+**Key Methods:**
+- `check_exists(survey_id)` - Check if VDS exists in cloud
+- `get_object_store_url(survey_id)` - Get cloud URL
+- `start_upload(survey_id, source_path, dest_url)` - Start VDSCopy job
+- `ensure_available(survey_id)` - Upload if needed and wait
+
+**URL Formats:**
+- Azure: `azureSAS://account.blob.core.windows.net/container/vds?sas_token`
+- S3: `s3://bucket/vds?region=us-east-1`
+
+### SettingsStore (`settings_store.py`)
+JSON-based settings persistence.
+
+**File:** `mcp-ui-client/backend/geoagent-settings.json`
+
+**Key Methods:**
+- `get_datahub_url()` / `set_datahub_url(url)`
+- `get_scaleout_url()` / `get_scaleout_auth()` - Returns (username, password) tuple
+- `get_scaleout_data_provider_id()` / `get_scaleout_data_provider_url()`
+- `update_all(settings_dict)` - Bulk update
+
+## Claude Tools (13 total)
+
+Defined in `api/scaleout_tools.py`, exposed via `/api/tools/scaleout/*` endpoints:
+
+| Tool | Purpose |
+|------|---------|
+| `scaleout_list_plugins` | List 82+ plugins with category/keyword filtering |
+| `scaleout_list_workflows` | List existing workflows |
+| `scaleout_get_workflow` | Get workflow details (plugins + connections) |
+| `scaleout_suggest_workflow` | Get plugin suggestions for analysis goal |
+| `scaleout_list_available_vds` | List VDS datasets available for workflows |
+| `scaleout_create_workflow` | Create workflow with optional template |
+| `scaleout_add_plugin` | Add processing plugin to workflow |
+| `scaleout_configure_vds_input` | Add GeoAgent VDS to workflow |
+| `scaleout_job_status` | Check background job progress |
+| `scaleout_list_templates` | List workflow templates |
+| `scaleout_list_data_providers` | List cloud storage locations |
+| `scaleout_list_vds_datasets` | List VDS datasets in provider |
+| `scaleout_upload_vds` | Upload VDS to cloud storage |
+
+**Helper Functions:**
+- `to_full_vds_url(path_or_url)` - Convert relative path to full URL
+- `extract_vds_path_from_url(url)` - Extract path from full URL
+- `get_scaleout_tool_definitions()` - Get tool schemas for Claude
+
+## Plugin Catalog (`scaleout_catalog.py`)
+
+Categorizes 50+ plugins with intelligent workflow suggestions.
+
+### Plugin Categories
+
+| Category | Plugins |
+|----------|---------|
+| **Attributes** | Coherence (Energy Ratio, Semblance, Similarity), Curvature (6 types), Orientation (Dip/Azimuth), Amplitude (Envelope, RMS), Phase/Frequency |
+| **Filters** | BandpassFilter, AGC, StructureOrientedFilter, MedianFilter, GaussianFilter |
+| **Spectral** | SpectralDecomposition, AmplitudePhaseSpectrum |
+| **Data Sources** | VDSRemotePlugin, VDSImportPlugin |
+| **Shapes** | TriangleSurfaceShapePlugin, PolylineSetShapePlugin, PointSetShapePlugin |
+
+### Goal Mappings (9 use cases)
+
+| Goal | Suggested Plugins |
+|------|-------------------|
+| Fault detection | Coherence + Variance + Similarity |
+| Amplitude analysis | Bandpass + Envelope |
+| Bright spot detection | Envelope + Instantaneous Frequency |
+| Spectral decomposition | Spectral at multiple frequencies |
+| Structural enhancement | Dip/Azimuth + Structure-oriented filter |
+| Curvature analysis | Multiple curvature attributes |
+| Phase analysis | Instantaneous Phase |
+| Noise reduction | Structure-oriented filter |
+
+**Key Functions:**
+- `suggest_plugins_for_goal(goal)` - AI-powered suggestion
+- `find_plugins_by_use_case(use_case)` / `find_plugins_by_keyword(keyword)`
+- `get_plugins_by_category(category)`
+
+## Workflow Templates (`workflow_templates.py`)
+
+10 pre-built templates for common seismic analysis:
+
+| Template ID | Name | Plugins |
+|-------------|------|---------|
+| `fault_detection` | Fault Detection | Energy Ratio Coherence |
+| `amplitude_analysis` | Amplitude Analysis | Bandpass → Envelope |
+| `spectral_decomposition` | Spectral Decomposition | CWT at multiple frequencies |
+| `structural_enhancement` | Structural Enhancement | Plane-Wave Destruction |
+| `coherence_analysis` | Coherence Analysis | Semblance Coherence |
+| `agc_normalization` | AGC Normalization | Automatic Gain Control |
+| `phase_analysis` | Phase Analysis | Cosine of Instantaneous Phase |
+| `frequency_analysis` | Frequency Analysis | Dominant Frequency |
+| `amplitude_phase_spectrum` | Amplitude-Phase Spectrum | Full spectral analysis |
+| `envelope` | Envelope | Instantaneous Amplitude |
+
+**Key Functions:**
+- `get_workflow_templates()` / `get_template_by_id(template_id)`
+- `get_templates_by_keyword(keyword)`
+- `get_template_categories()` - Templates grouped by category
+
+## Integration Flows
+
+### Create Workflow with Remote VDS
+```
+1. User configures ScaleOut URL via Settings
+2. Claude calls scaleout_list_available_vds → extracts VDS URLs from workflows
+3. Claude calls scaleout_create_workflow(name, template_id, vds_url)
+4. Backend: create_workflow() → add_remote_vds() → create_processing_chain()
+5. Workflow created with connected plugins ready for processing
+```
+
+### Upload Local VDS to Cloud
+```
+1. Claude calls scaleout_upload_vds(source_path, data_provider_id)
+2. VDSObjectStoreManager.start_upload() → creates job
+3. VDSCopyRunner runs VDSCopy in Docker container
+4. JobTracker tracks progress: 0% → 50% → 100%
+5. Returns cloud URL for use in ScaleOut workflows
+```
+
+### DataHub SSO Login
+```
+1. SettingsModal → DataHub Tab → Click "Login with SSO"
+2. /api/settings/datahub/login → redirects to DataHub OAuth
+3. Microsoft SSO → DataHub → callback to /api/settings/datahub/callback
+4. Token stored in _datahub_tokens dict
+5. /api/settings/datahub/providers → lists accessible providers
+```

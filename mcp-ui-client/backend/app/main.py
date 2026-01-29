@@ -22,6 +22,9 @@ load_dotenv()
 from .mcp_client import get_mcp_client, shutdown_mcp_client
 from .api import chat, surveys
 from .api import slices
+from .api import scaleout_tools
+from .api import settings
+from .settings_store import get_settings_store
 
 # Configure logging
 logging.basicConfig(
@@ -80,6 +83,8 @@ app.add_middleware(
 app.include_router(chat.router)
 app.include_router(slices.router)
 app.include_router(surveys.router)
+app.include_router(scaleout_tools.router)
+app.include_router(settings.router)
 
 
 # ============================================================================
@@ -926,15 +931,26 @@ async def agent_status_websocket(websocket: WebSocket, session_id: Optional[str]
 import httpx
 from fastapi import Request, Response
 
+# ScaleOut configuration - now loaded from settings
+def get_scaleout_config():
+    """Get ScaleOut configuration from settings store"""
+    store = get_settings_store()
+    return {
+        "base_url": store.get_scaleout_url(),
+        "auth": store.get_scaleout_auth()
+    }
+
+# Fallback constants (used if settings not yet loaded)
 SCALEOUT_BASE_URL = "https://aws-tanmoy-hackathon.cloud.bluware.com"
 SCALEOUT_AUTH = ("scaleout", "thebest")
 
 # Create fresh httpx client for each request (avoid stale connections)
 async def get_scaleout_client():
+    config = get_scaleout_config()
     return httpx.AsyncClient(
         verify=False,
         timeout=60.0,
-        auth=SCALEOUT_AUTH,
+        auth=config["auth"],
         follow_redirects=True
     )
 
@@ -981,13 +997,24 @@ async def _proxy_websocket(websocket: WebSocket, ws_path: str):
     """Generic WebSocket proxy to ScaleOut"""
     await websocket.accept()
 
+    # Get ScaleOut config from settings
+    config = get_scaleout_config()
+    scaleout_auth = config["auth"]
+
+    # Parse base URL to get host for WebSocket
+    from urllib.parse import urlparse
+    parsed_url = urlparse(config["base_url"])
+    scaleout_host = parsed_url.netloc
+
     # Create basic auth header
     import base64
-    auth_str = base64.b64encode(f"{SCALEOUT_AUTH[0]}:{SCALEOUT_AUTH[1]}".encode()).decode()
+    auth_str = base64.b64encode(f"{scaleout_auth[0]}:{scaleout_auth[1]}".encode()).decode()
     headers = {"Authorization": f"Basic {auth_str}"}
 
-    # Connect to ScaleOut WebSocket
-    target_url = f"wss://aws-tanmoy-hackathon.cloud.bluware.com/{ws_path}"
+    # Connect to ScaleOut WebSocket, forwarding query params (e.g., signed tokens)
+    target_url = f"wss://{scaleout_host}/{ws_path}"
+    if websocket.query_params:
+        target_url += f"?{websocket.query_params}"
     ssl_context = ssl.create_default_context()
     ssl_context.check_hostname = False
     ssl_context.verify_mode = ssl.CERT_NONE
@@ -1030,8 +1057,20 @@ async def scaleout_proxy(request: Request, path: str = ""):
     """
     import urllib.parse
 
+    # Get ScaleOut URL from settings
+    config = get_scaleout_config()
+    scaleout_base_url = config["base_url"]
+    scaleout_auth = config["auth"]
+
     # Build target URL
-    target_url = f"{SCALEOUT_BASE_URL}/{path}"
+    target_url = f"{scaleout_base_url}/{path}"
+
+    # Extract hostname from base URL for URL rewriting
+    from urllib.parse import urlparse
+    parsed_url = urlparse(scaleout_base_url)
+    scaleout_host = parsed_url.netloc  # e.g., "aws-tanmoy-hackathon.cloud.bluware.com"
+    scaleout_https_url = f"https://{scaleout_host}"
+    scaleout_wss_url = f"wss://{scaleout_host}"
 
     # Rewrite query parameters: change localhost URLs back to ScaleOut
     # This is needed because the frontend has rewritten URLs to localhost,
@@ -1042,15 +1081,15 @@ async def scaleout_proxy(request: Request, path: str = ""):
         # workflowUpdatesNotificationURL and similar need to point to ScaleOut
         query_str = query_str.replace(
             urllib.parse.quote("ws://localhost:8000", safe=""),
-            urllib.parse.quote("wss://aws-tanmoy-hackathon.cloud.bluware.com", safe="")
+            urllib.parse.quote(scaleout_wss_url, safe="")
         )
         query_str = query_str.replace(
             urllib.parse.quote("http://localhost:8000", safe=""),
-            urllib.parse.quote("https://aws-tanmoy-hackathon.cloud.bluware.com", safe="")
+            urllib.parse.quote(scaleout_https_url, safe="")
         )
         # Also handle non-encoded versions
-        query_str = query_str.replace("ws://localhost:8000", "wss://aws-tanmoy-hackathon.cloud.bluware.com")
-        query_str = query_str.replace("http://localhost:8000", "https://aws-tanmoy-hackathon.cloud.bluware.com")
+        query_str = query_str.replace("ws://localhost:8000", scaleout_wss_url)
+        query_str = query_str.replace("http://localhost:8000", scaleout_https_url)
         target_url += f"?{query_str}"
 
     # Get request body for POST/PUT/PATCH
@@ -1066,7 +1105,7 @@ async def scaleout_proxy(request: Request, path: str = ""):
 
     try:
         # Make proxied request with proper client lifecycle
-        async with httpx.AsyncClient(verify=False, timeout=60.0, auth=SCALEOUT_AUTH, follow_redirects=True) as client:
+        async with httpx.AsyncClient(verify=False, timeout=60.0, auth=scaleout_auth, follow_redirects=True) as client:
             response = await client.request(
                 method=request.method,
                 url=target_url,
@@ -1191,19 +1230,18 @@ async def scaleout_proxy(request: Request, path: str = ""):
                 # - Non-encoded URLs: rewrite (for HTML, JS)
                 # - Single-encoded URLs: rewrite (for csURL parameter - browser needs to use our proxy)
                 # - Double-encoded URLs: DON'T rewrite (these are callback URLs that ScaleOut backend needs to reach)
-                import urllib.parse
 
                 # Non-encoded URLs (for HTML, JS)
-                text = text.replace("https://aws-tanmoy-hackathon.cloud.bluware.com", "http://localhost:8000")
-                text = text.replace("wss://aws-tanmoy-hackathon.cloud.bluware.com", "ws://localhost:8000")
+                text = text.replace(scaleout_https_url, "http://localhost:8000")
+                text = text.replace(scaleout_wss_url, "ws://localhost:8000")
 
                 # Single-encoded URLs (for csURL parameter in viewer URL)
                 text = text.replace(
-                    urllib.parse.quote("https://aws-tanmoy-hackathon.cloud.bluware.com", safe=""),
+                    urllib.parse.quote(scaleout_https_url, safe=""),
                     urllib.parse.quote("http://localhost:8000", safe="")
                 )
                 text = text.replace(
-                    urllib.parse.quote("wss://aws-tanmoy-hackathon.cloud.bluware.com", safe=""),
+                    urllib.parse.quote(scaleout_wss_url, safe=""),
                     urllib.parse.quote("ws://localhost:8000", safe="")
                 )
 
@@ -1238,9 +1276,10 @@ async def scaleout_proxy(request: Request, path: str = ""):
 @app.get("/api/scaleout/workflows")
 async def get_scaleout_workflows():
     """Proxy endpoint to fetch ScaleOut workflows"""
+    config = get_scaleout_config()
     client = await get_scaleout_client()
     try:
-        response = await client.get(f"{SCALEOUT_BASE_URL}/api/v1/workflows")
+        response = await client.get(f"{config['base_url']}/api/v1/workflows")
         response.raise_for_status()
         return response.json()
     except httpx.HTTPError as e:
@@ -1251,9 +1290,10 @@ async def get_scaleout_workflows():
 @app.get("/api/scaleout/plugins")
 async def get_scaleout_plugins():
     """Proxy endpoint to fetch ScaleOut plugins"""
+    config = get_scaleout_config()
     client = await get_scaleout_client()
     try:
-        response = await client.get(f"{SCALEOUT_BASE_URL}/api/v1/plugins")
+        response = await client.get(f"{config['base_url']}/api/v1/plugins")
         response.raise_for_status()
         return response.json()
     except httpx.HTTPError as e:

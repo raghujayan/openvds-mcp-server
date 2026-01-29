@@ -20,6 +20,15 @@ from sse_starlette.sse import EventSourceResponse
 from ..claude_client import get_claude_client
 from ..mcp_client import get_mcp_client
 from ..validation_wrapper import get_validation_wrapper
+from .scaleout_tools import (
+    get_scaleout_tool_definitions,
+    list_plugins, list_workflows, get_workflow, suggest_workflow,
+    create_workflow, add_plugin, configure_vds_input, get_job_status, list_templates,
+    list_available_vds,
+    ListPluginsRequest, ListWorkflowsRequest, GetWorkflowRequest,
+    SuggestWorkflowRequest, CreateWorkflowRequest, AddPluginRequest,
+    ConfigureVDSInputRequest
+)
 
 logger = logging.getLogger("chat-api")
 from ..models.chat import (
@@ -96,7 +105,69 @@ async def get_mcp_tools() -> List[Dict[str, Any]]:
             })
         })
 
+    # Add ScaleOut tools
+    scaleout_tools = get_scaleout_tool_definitions()
+    anthropic_tools.extend(scaleout_tools)
+
     return anthropic_tools
+
+
+async def execute_scaleout_tool(tool_name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Execute a ScaleOut tool and return the result.
+
+    Args:
+        tool_name: Name of the ScaleOut tool
+        tool_input: Tool input parameters
+
+    Returns:
+        Tool result as a dict
+    """
+    try:
+        if tool_name == "scaleout_list_plugins":
+            request = ListPluginsRequest(**tool_input)
+            return await list_plugins(request)
+
+        elif tool_name == "scaleout_list_workflows":
+            request = ListWorkflowsRequest(**tool_input)
+            return await list_workflows(request)
+
+        elif tool_name == "scaleout_get_workflow":
+            request = GetWorkflowRequest(**tool_input)
+            return await get_workflow(request)
+
+        elif tool_name == "scaleout_suggest_workflow":
+            request = SuggestWorkflowRequest(**tool_input)
+            return await suggest_workflow(request)
+
+        elif tool_name == "scaleout_create_workflow":
+            request = CreateWorkflowRequest(**tool_input)
+            return await create_workflow(request)
+
+        elif tool_name == "scaleout_add_plugin":
+            request = AddPluginRequest(**tool_input)
+            return await add_plugin(request)
+
+        elif tool_name == "scaleout_configure_vds_input":
+            request = ConfigureVDSInputRequest(**tool_input)
+            return await configure_vds_input(request)
+
+        elif tool_name == "scaleout_job_status":
+            job_id = tool_input.get("job_id", "")
+            return await get_job_status(job_id)
+
+        elif tool_name == "scaleout_list_templates":
+            return await list_templates()
+
+        elif tool_name == "scaleout_list_available_vds":
+            return await list_available_vds()
+
+        else:
+            return {"error": f"Unknown ScaleOut tool: {tool_name}"}
+
+    except Exception as e:
+        logger.error(f"ScaleOut tool error ({tool_name}): {e}", exc_info=True)
+        return {"error": str(e)}
 
 
 @router.post("/message")
@@ -137,6 +208,7 @@ You have access to tools for:
 - Extracting seismic sections (inline, crossline, timeslice)
 - Validating data integrity and statistics
 - Managing autonomous extraction agents
+- ScaleOut seismic processing workflows (82+ plugins for attributes, filtering, spectral analysis)
 
 When users ask to see seismic data:
 1. Use search_surveys to find available surveys
@@ -186,6 +258,40 @@ SINGLE EXTRACTION ONLY:
 - "show me inline 51000" → ONE inline → OK
 - "show me crossline 8000" → ONE crossline → OK
 - "show me inlines 51000 and 52000" → TWO inlines → USE AGENT
+
+=== SCALEOUT SEISMIC PROCESSING ===
+
+ScaleOut is a powerful seismic processing workflow system with 82+ plugins. Use ScaleOut tools when users want to:
+- Apply seismic attributes (coherence, variance, curvature, envelope, etc.)
+- Filter seismic data (bandpass, AGC, structure-oriented)
+- Perform spectral decomposition
+- Create processing workflows
+
+SCALEOUT WORKFLOW:
+1. When user mentions processing/attributes/filtering:
+   - Use scaleout_suggest_workflow to recommend plugins for their goal
+   - Or use scaleout_list_plugins to show available options
+
+2. To create a processing workflow:
+   - Use scaleout_create_workflow with a name and optionally a template
+   - Use scaleout_configure_vds_input to connect GeoAgent VDS data to workflow
+   - Use scaleout_add_plugin to add processing steps
+
+3. Common use cases:
+   - "fault detection" → Coherence + Variance plugins
+   - "amplitude analysis" → Bandpass + Envelope plugins
+   - "spectral decomposition" → SpectralDecomposition plugin
+   - "structural analysis" → Dip/Azimuth + Structure-oriented filter
+
+4. When configuring VDS input:
+   - scaleout_configure_vds_input checks if VDS exists in object store
+   - If not, it starts a VDSCopy upload job (may take time for large files)
+   - Use scaleout_job_status to check upload progress
+
+SCALEOUT TIPS:
+- Use scaleout_list_templates to see pre-built workflow templates
+- Templates are available for: fault_detection, amplitude_analysis, spectral_decomposition, structural_enhancement, curvature_analysis
+- The ScaleOut panel in the UI shows the full workflow builder
 
 Always provide context about what you're doing and explain the seismic data you show."""
 
@@ -352,10 +458,16 @@ Always provide context about what you're doing and explain the seismic data you 
                                 }
 
                                 try:
-                                    # Call MCP tool
-                                    logger.info(f"[BEFORE] About to call MCP tool: {tool_name}")
-                                    result = await mcp.call_tool(tool_name, tool_input)
-                                    logger.info(f"[AFTER] MCP tool {tool_name} returned result type: {type(result)}, length: {len(result) if isinstance(result, (list, dict, str)) else 'N/A'}")
+                                    # Check if this is a ScaleOut tool
+                                    if tool_name.startswith("scaleout_"):
+                                        logger.info(f"[BEFORE] About to call ScaleOut tool: {tool_name}")
+                                        result = await execute_scaleout_tool(tool_name, tool_input)
+                                        logger.info(f"[AFTER] ScaleOut tool {tool_name} returned result")
+                                    else:
+                                        # Call MCP tool
+                                        logger.info(f"[BEFORE] About to call MCP tool: {tool_name}")
+                                        result = await mcp.call_tool(tool_name, tool_input)
+                                        logger.info(f"[AFTER] MCP tool {tool_name} returned result type: {type(result)}, length: {len(result) if isinstance(result, (list, dict, str)) else 'N/A'}")
 
                                     # Store raw tool output for validation
                                     all_tool_outputs[tool_name] = result

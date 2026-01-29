@@ -1,0 +1,786 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogIn, LogOut } from 'lucide-react';
+
+// API base URL
+const API_BASE = 'http://localhost:8000';
+
+interface DataProvider {
+  id: string;
+  name: string;
+  type: string;
+  url?: string;
+  bucket?: string;
+  region?: string;
+  is_default?: boolean;
+}
+
+interface SettingsState {
+  datahub: {
+    url: string;
+    default_provider_id: string | null;
+  };
+  scaleout: {
+    url: string;
+    username: string;
+    password_set: boolean;
+    data_provider_id: string | null;
+    data_provider_url: string | null;
+  };
+}
+
+interface SettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout'>('datahub');
+  const [settings, setSettings] = useState<SettingsState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  // DataHub state
+  const [datahubUrl, setDatahubUrl] = useState('');
+  const [datahubProviders, setDatahubProviders] = useState<DataProvider[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState<string>('');
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<'unknown' | 'connected' | 'error'>('unknown');
+  const [loadingProviders, setLoadingProviders] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  // ScaleOut state
+  const [scaleoutUrl, setScaleoutUrl] = useState('');
+  const [scaleoutUsername, setScaleoutUsername] = useState('');
+  const [scaleoutPassword, setScaleoutPassword] = useState('');
+  const [scaleoutDataProviderId, setScaleoutDataProviderId] = useState<string>('');
+  const [scaleoutDataProviderUrl, setScaleoutDataProviderUrl] = useState<string>('');
+
+  // Load settings on mount
+  useEffect(() => {
+    if (isOpen) {
+      loadSettings();
+      checkAuthStatus();
+    }
+  }, [isOpen]);
+
+  // Listen for SSO callback messages
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'datahub-auth-success') {
+        setIsAuthenticated(true);
+        setSuccess('Successfully logged in to DataHub!');
+        loadDataProviders();
+      } else if (event.data?.type === 'datahub-auth-error') {
+        setError(`Authentication failed: ${event.data.error}`);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  const checkAuthStatus = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/datahub/auth-status`);
+      if (response.ok) {
+        const data = await response.json();
+        setIsAuthenticated(data.authenticated);
+      }
+    } catch (e) {
+      // Ignore errors
+    }
+  };
+
+  const handleSSOLogin = () => {
+    // Open SSO login in a popup
+    const width = 600;
+    const height = 700;
+    const left = window.screenX + (window.outerWidth - width) / 2;
+    const top = window.screenY + (window.outerHeight - height) / 2;
+
+    window.open(
+      `${API_BASE}/api/settings/datahub/login`,
+      'DataHub SSO Login',
+      `width=${width},height=${height},left=${left},top=${top}`
+    );
+  };
+
+  const handleLogout = async () => {
+    setAuthLoading(true);
+    try {
+      await fetch(`${API_BASE}/api/settings/datahub/logout`, { method: 'POST' });
+      setIsAuthenticated(false);
+      setDatahubProviders([]);
+      setConnectionStatus('unknown');
+      setSuccess('Logged out from DataHub');
+    } catch (e) {
+      setError('Failed to logout');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const loadSettings = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings`);
+      if (!response.ok) throw new Error('Failed to load settings');
+      const data = await response.json();
+      setSettings(data);
+
+      // Initialize form values
+      setDatahubUrl(data.datahub.url || '');
+      setSelectedProvider(data.datahub.default_provider_id || '');
+      setScaleoutUrl(data.scaleout.url || '');
+      setScaleoutUsername(data.scaleout.username || '');
+      setScaleoutDataProviderId(data.scaleout.data_provider_id || '');
+      setScaleoutDataProviderUrl(data.scaleout.data_provider_url || '');
+
+      // Load DataHub providers
+      if (data.datahub.url) {
+        loadDataProviders();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unknown error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadDataProviders = async () => {
+    setLoadingProviders(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/datahub/providers`);
+      if (response.ok) {
+        const data = await response.json();
+        setDatahubProviders(data.providers || []);
+        setConnectionStatus('connected');
+      } else {
+        setConnectionStatus('error');
+      }
+    } catch (e) {
+      setConnectionStatus('error');
+    } finally {
+      setLoadingProviders(false);
+    }
+  };
+
+  const testDataHubConnection = async () => {
+    setTestingConnection(true);
+    setConnectionStatus('unknown');
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/datahub/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: datahubUrl })
+      });
+      const data = await response.json();
+      if (data.connected) {
+        setConnectionStatus('connected');
+        setSuccess(`Connected to DataHub. Found ${data.provider_count} data providers.`);
+        loadDataProviders();
+      } else {
+        setConnectionStatus('error');
+        setError(data.error || 'Connection failed');
+      }
+    } catch (e) {
+      setConnectionStatus('error');
+      setError(e instanceof Error ? e.message : 'Connection test failed');
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
+  const saveSettings = async () => {
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const updatePayload: any = {};
+
+      if (activeTab === 'datahub') {
+        updatePayload.datahub = {
+          url: datahubUrl,
+          default_provider_id: selectedProvider || null
+        };
+      } else {
+        updatePayload.scaleout = {
+          url: scaleoutUrl,
+          username: scaleoutUsername,
+          data_provider_id: scaleoutDataProviderId,
+          data_provider_url: scaleoutDataProviderUrl
+        };
+        if (scaleoutPassword) {
+          updatePayload.scaleout.password = scaleoutPassword;
+        }
+      }
+
+      const response = await fetch(`${API_BASE}/api/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatePayload)
+      });
+
+      if (!response.ok) throw new Error('Failed to save settings');
+
+      setSuccess('Settings saved successfully');
+      setTimeout(() => setSuccess(null), 3000);
+
+      // Reload settings
+      loadSettings();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to save settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleProviderSelect = (providerId: string) => {
+    setSelectedProvider(providerId);
+    const provider = datahubProviders.find(p => p.id === providerId);
+    if (provider) {
+      // Auto-fill ScaleOut data provider if applicable
+      if (provider.url) {
+        setScaleoutDataProviderId(providerId);
+        setScaleoutDataProviderUrl(provider.url);
+      }
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.6)',
+        zIndex: 1000,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '20px'
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        style={{
+          backgroundColor: '#2c323a',
+          borderRadius: '12px',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          width: '100%',
+          maxWidth: '640px',
+          maxHeight: '90vh',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column'
+        }}
+      >
+        {/* Header */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '16px 20px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.1)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Settings size={20} color="#cedfe7" />
+            <h2 style={{ color: '#cedfe7', fontSize: '18px', fontWeight: 600, margin: 0 }}>
+              Settings
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: '4px',
+              cursor: 'pointer',
+              color: '#9ca3af',
+              borderRadius: '4px'
+            }}
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div
+          style={{
+            display: 'flex',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+            backgroundColor: '#3a4149'
+          }}
+        >
+          <button
+            onClick={() => setActiveTab('datahub')}
+            style={{
+              flex: 1,
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              border: 'none',
+              backgroundColor: activeTab === 'datahub' ? '#2c323a' : 'transparent',
+              color: activeTab === 'datahub' ? '#cedfe7' : '#9ca3af',
+              cursor: 'pointer',
+              borderBottom: activeTab === 'datahub' ? '2px solid #1976d2' : '2px solid transparent',
+              fontSize: '14px',
+              fontWeight: 500,
+              transition: 'all 0.2s'
+            }}
+          >
+            <Database size={16} />
+            DataHub
+          </button>
+          <button
+            onClick={() => setActiveTab('scaleout')}
+            style={{
+              flex: 1,
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              border: 'none',
+              backgroundColor: activeTab === 'scaleout' ? '#2c323a' : 'transparent',
+              color: activeTab === 'scaleout' ? '#cedfe7' : '#9ca3af',
+              cursor: 'pointer',
+              borderBottom: activeTab === 'scaleout' ? '2px solid #1976d2' : '2px solid transparent',
+              fontSize: '14px',
+              fontWeight: 500,
+              transition: 'all 0.2s'
+            }}
+          >
+            <Zap size={16} />
+            ScaleOut
+          </button>
+        </div>
+
+        {/* Content */}
+        <div style={{ flex: 1, overflow: 'auto', padding: '20px' }}>
+          {loading ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}>
+              <Loader2 size={24} className="animate-spin" color="#cedfe7" />
+            </div>
+          ) : (
+            <>
+              {/* DataHub Tab */}
+              {activeTab === 'datahub' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                  {/* Authentication Status */}
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '12px 16px',
+                    backgroundColor: isAuthenticated ? 'rgba(34, 197, 94, 0.1)' : 'rgba(59, 130, 246, 0.1)',
+                    border: `1px solid ${isAuthenticated ? 'rgba(34, 197, 94, 0.3)' : 'rgba(59, 130, 246, 0.3)'}`,
+                    borderRadius: '8px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      {isAuthenticated ? (
+                        <>
+                          <Check size={18} color="#22c55e" />
+                          <span style={{ color: '#22c55e', fontSize: '14px', fontWeight: 500 }}>
+                            Authenticated with DataHub
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle size={18} color="#3b82f6" />
+                          <span style={{ color: '#93c5fd', fontSize: '14px' }}>
+                            Login required for DataHub access
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      onClick={isAuthenticated ? handleLogout : handleSSOLogin}
+                      disabled={authLoading}
+                      style={{
+                        padding: '8px 16px',
+                        backgroundColor: isAuthenticated ? '#4b5563' : '#1976d2',
+                        border: 'none',
+                        borderRadius: '6px',
+                        color: '#fff',
+                        fontSize: '13px',
+                        cursor: authLoading ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                      }}
+                    >
+                      {authLoading ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : isAuthenticated ? (
+                        <LogOut size={14} />
+                      ) : (
+                        <LogIn size={14} />
+                      )}
+                      {isAuthenticated ? 'Logout' : 'Login with SSO'}
+                    </button>
+                  </div>
+
+                  {/* DataHub URL */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      DataHub URL
+                    </label>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        type="text"
+                        value={datahubUrl}
+                        onChange={(e) => setDatahubUrl(e.target.value)}
+                        placeholder="https://datahub-qa-uat-1-1-31.azure.bluware.com"
+                        style={{
+                          flex: 1,
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                      <button
+                        onClick={testDataHubConnection}
+                        disabled={testingConnection || !datahubUrl}
+                        style={{
+                          padding: '10px 16px',
+                          backgroundColor: testingConnection ? '#6b7280' : '#1976d2',
+                          border: 'none',
+                          borderRadius: '6px',
+                          color: '#fff',
+                          fontSize: '14px',
+                          cursor: testingConnection ? 'not-allowed' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {testingConnection ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={16} />
+                        )}
+                        Test
+                      </button>
+                    </div>
+                    {connectionStatus !== 'unknown' && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          marginTop: '8px',
+                          fontSize: '13px',
+                          color: connectionStatus === 'connected' ? '#22c55e' : '#ef4444'
+                        }}
+                      >
+                        {connectionStatus === 'connected' ? (
+                          <>
+                            <Check size={14} />
+                            Connected - {datahubProviders.length} data providers found
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle size={14} />
+                            Connection failed
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Data Providers */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      Default Data Provider
+                    </label>
+                    {loadingProviders ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#9ca3af', fontSize: '14px' }}>
+                        <Loader2 size={16} className="animate-spin" />
+                        Loading providers...
+                      </div>
+                    ) : datahubProviders.length > 0 ? (
+                      <select
+                        value={selectedProvider}
+                        onChange={(e) => handleProviderSelect(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      >
+                        <option value="">Select a data provider</option>
+                        {datahubProviders.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.type}) {p.bucket ? `- ${p.bucket}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div style={{
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        border: '1px solid rgba(59, 130, 246, 0.3)',
+                        borderRadius: '6px',
+                        padding: '12px',
+                        color: '#93c5fd',
+                        fontSize: '13px'
+                      }}>
+                        <p style={{ margin: '0 0 8px 0' }}>
+                          <strong>DataHub authentication required</strong>
+                        </p>
+                        <p style={{ margin: 0, color: '#9ca3af' }}>
+                          DataHub requires OAuth login. You can still use ScaleOut by configuring the VDS Data Provider URL directly in the ScaleOut tab.
+                        </p>
+                      </div>
+                    )}
+                    <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
+                      Select the default storage location for VDS datasets used in ScaleOut workflows.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* ScaleOut Tab */}
+              {activeTab === 'scaleout' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                  {/* ScaleOut URL */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      ScaleOut URL
+                    </label>
+                    <input
+                      type="text"
+                      value={scaleoutUrl}
+                      onChange={(e) => setScaleoutUrl(e.target.value)}
+                      placeholder="https://aws-tanmoy-hackathon.cloud.bluware.com"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        backgroundColor: '#3a4149',
+                        border: '1px solid rgba(255, 255, 255, 0.2)',
+                        borderRadius: '6px',
+                        color: '#f4f4f4',
+                        fontSize: '14px',
+                        outline: 'none'
+                      }}
+                    />
+                  </div>
+
+                  {/* Credentials */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                        Username
+                      </label>
+                      <input
+                        type="text"
+                        value={scaleoutUsername}
+                        onChange={(e) => setScaleoutUsername(e.target.value)}
+                        placeholder="scaleout"
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                        Password
+                      </label>
+                      <input
+                        type="password"
+                        value={scaleoutPassword}
+                        onChange={(e) => setScaleoutPassword(e.target.value)}
+                        placeholder={settings?.scaleout.password_set ? '••••••••' : 'Enter password'}
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* VDS Data Provider */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      VDS Data Provider URL
+                    </label>
+                    <input
+                      type="text"
+                      value={scaleoutDataProviderUrl}
+                      onChange={(e) => setScaleoutDataProviderUrl(e.target.value)}
+                      placeholder="https://bluware-vds-us-east-1.s3.us-east-1.amazonaws.com"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        backgroundColor: '#3a4149',
+                        border: '1px solid rgba(255, 255, 255, 0.2)',
+                        borderRadius: '6px',
+                        color: '#f4f4f4',
+                        fontSize: '14px',
+                        outline: 'none'
+                      }}
+                    />
+                    <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
+                      Base URL for VDS datasets used in ScaleOut workflows (S3 bucket or Azure container).
+                    </p>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      Data Provider ID
+                    </label>
+                    <input
+                      type="text"
+                      value={scaleoutDataProviderId}
+                      onChange={(e) => setScaleoutDataProviderId(e.target.value)}
+                      placeholder="bluware-vds-us-east-1"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        backgroundColor: '#3a4149',
+                        border: '1px solid rgba(255, 255, 255, 0.2)',
+                        borderRadius: '6px',
+                        color: '#f4f4f4',
+                        fontSize: '14px',
+                        outline: 'none'
+                      }}
+                    />
+                    <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
+                      Identifier for the data provider (used for DataHub integration).
+                    </p>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Error/Success messages */}
+          {error && (
+            <div
+              style={{
+                marginTop: '16px',
+                padding: '12px',
+                backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                borderRadius: '6px',
+                color: '#ef4444',
+                fontSize: '14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <AlertCircle size={16} />
+              {error}
+            </div>
+          )}
+          {success && (
+            <div
+              style={{
+                marginTop: '16px',
+                padding: '12px',
+                backgroundColor: 'rgba(34, 197, 94, 0.1)',
+                border: '1px solid rgba(34, 197, 94, 0.3)',
+                borderRadius: '6px',
+                color: '#22c55e',
+                fontSize: '14px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <Check size={16} />
+              {success}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: '12px',
+            padding: '16px 20px',
+            borderTop: '1px solid rgba(255, 255, 255, 0.1)',
+            backgroundColor: '#3a4149'
+          }}
+        >
+          <button
+            onClick={onClose}
+            style={{
+              padding: '10px 20px',
+              backgroundColor: 'transparent',
+              border: '1px solid rgba(255, 255, 255, 0.2)',
+              borderRadius: '6px',
+              color: '#9ca3af',
+              fontSize: '14px',
+              cursor: 'pointer'
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            onClick={saveSettings}
+            disabled={saving}
+            style={{
+              padding: '10px 24px',
+              backgroundColor: saving ? '#6b7280' : '#1976d2',
+              border: 'none',
+              borderRadius: '6px',
+              color: '#fff',
+              fontSize: '14px',
+              fontWeight: 500,
+              cursor: saving ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}
+          >
+            {saving ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                Saving...
+              </>
+            ) : (
+              'Save Changes'
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

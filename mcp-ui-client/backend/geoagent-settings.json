@@ -1,0 +1,13 @@
+{
+  "datahub": {
+    "url": "https://datahub-qa-uat-1-1-31.azure.bluware.com",
+    "default_provider_id": null
+  },
+  "scaleout": {
+    "url": "https://aws-tanmoy-hackathon.cloud.bluware.com",
+    "username": "scaleout",
+    "password": "thebest",
+    "data_provider_id": "bluware-vds-us-east-1",
+    "data_provider_url": "https://bluware-vds-us-east-1.s3.us-east-1.amazonaws.com"
+  }
+}

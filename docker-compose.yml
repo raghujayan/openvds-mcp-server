@@ -26,6 +26,18 @@ services:
       - MOUNT_HEALTH_CHECK_RETRIES=3
       # License for OpenVDS
       - HUE_LICENSE_FILE=5053@license.cloud.bluware.com
+      # Object Store credentials for VDSCopy (ScaleOut integration)
+      # Azure Blob Storage (set these for Azure backend)
+      - AZURE_STORAGE_ACCOUNT=${AZURE_STORAGE_ACCOUNT:-}
+      - AZURE_STORAGE_CONTAINER=${AZURE_STORAGE_CONTAINER:-vds-data}
+      - AZURE_STORAGE_SAS_TOKEN=${AZURE_STORAGE_SAS_TOKEN:-}
+      # AWS S3 (alternative, set these for S3 backend)
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+      - S3_BUCKET=${S3_BUCKET:-bluware-vds}
+      # VDS storage backend preference (azure or s3)
+      - VDS_STORAGE_BACKEND=${VDS_STORAGE_BACKEND:-azure}
     # Keep container running so we can exec into it
     command: tail -f /dev/null
     # command: python3 src/openvds_mcp_server.py

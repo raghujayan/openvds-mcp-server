@@ -1,0 +1,4561 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bluware DataHub",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/auth/token": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Process Auth Code",
+        "description": "Overloaded from parent class. Adds handling of ap_id inside of state",
+        "operationId": "process_auth_code_auth_token_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Login Redirect",
+        "description": "Validates user's primary login and redirects to the authentication page if needed.",
+        "operationId": "login_redirect_auth_login_get",
+        "parameters": [
+          {
+            "name": "callback_url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "/",
+              "title": "Callback Url"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/session": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Token",
+        "description": "Creates primary login session for user with JWT.",
+        "operationId": "token_auth_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Tokens",
+                "examples": [
+                  {
+                    "user_id": "",
+                    "access_token": "...",
+                    "id_token": "...",
+                    "refresh_token": "..."
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/login": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Login Legacy",
+        "description": "Creates primary login session for user with JWT.",
+        "operationId": "login_legacy_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Tokens",
+                "examples": [
+                  {
+                    "user_id": "",
+                    "access_token": "...",
+                    "id_token": "...",
+                    "refresh_token": "..."
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/auth/ap": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Primary Ap",
+        "description": "Get primary authentication provider",
+        "operationId": "get_primary_ap_auth_ap_get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationProvider"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Add Auth Provider",
+        "description": "Registers new authentication configuration. It uses BWA format.",
+        "operationId": "add_auth_provider_auth_ap_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticationProviderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationProvider"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/aps": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Auth Providers",
+        "description": "Get all of authentication configurations for the user",
+        "operationId": "get_auth_providers_auth_aps_get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationProviderList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/ap/{ap_id}": {
+      "delete": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Del Auth Provider",
+        "operationId": "del_auth_provider_auth_ap__ap_id__delete",
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login/{ap_id}": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Authenticate Ap",
+        "description": "Validates user's primary login and redirects to the authentication page if needed.",
+        "operationId": "authenticate_ap_auth_login__ap_id__get",
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/authenticate/{ap_id}": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Authenticate Ap Legacy",
+        "description": "Validates user's primary login and redirects to the authentication page if needed.",
+        "operationId": "authenticate_ap_legacy_authenticate__ap_id__get",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Authenticate Ap Legacy",
+        "description": "Authenticate ap_id provider with JWT tokens or client credentials",
+        "operationId": "authenticate_ap_legacy_authenticate__ap_id__post",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "examples": [
+                  {
+                    "access_token": "...",
+                    "id_token": "...",
+                    "refresh_token": "..."
+                  }
+                ],
+                "title": "Tokens"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/session/{ap_id}": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Authenticate Backend",
+        "description": "Authenticate ap_id provider with JWT tokens or client credentials",
+        "operationId": "authenticate_backend_auth_session__ap_id__post",
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "examples": [
+                  {
+                    "access_token": "...",
+                    "id_token": "...",
+                    "refresh_token": "..."
+                  }
+                ],
+                "title": "Tokens"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/creds/{ap_id}": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Credentials",
+        "description": "Get user credentials for the specified ap_id",
+        "operationId": "get_credentials_auth_creds__ap_id__get",
+        "parameters": [
+          {
+            "name": "ap_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ap Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/authorize": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Authorize Client",
+        "description": "Authorize client with DataHub",
+        "operationId": "authorize_client_auth_authorize_get",
+        "parameters": [
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Redirect Uri"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "dh-client-id",
+              "title": "Client Id"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "response_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "code",
+              "title": "Response Type"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/dh-token": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Token By Code",
+        "description": "Exchange code for DataHub token",
+        "operationId": "get_token_by_code_auth_dh_token_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OIDCAuthCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Get Token By Code Auth Dh Token Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/db-creds": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Db Credentials",
+        "description": "Get database credentials and connection information",
+        "operationId": "get_db_credentials_auth_db_creds_get",
+        "parameters": [
+          {
+            "name": "db_name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Db Name"
+            }
+          },
+          {
+            "name": "throughput",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Throughput"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DBCredentials"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shutdown": {
+      "get": {
+        "summary": "Shutdown",
+        "operationId": "shutdown_shutdown_get",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/jwks": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Jwks Legacy",
+        "operationId": "get_jwks_legacy_jwks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/auth/jwks": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Jwks",
+        "operationId": "get_jwks_auth_jwks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/active-connections": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Get Active Connections",
+        "operationId": "get_active_connections_auth_active_connections_get",
+        "parameters": [
+          {
+            "name": "window_sec",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 3600,
+              "minimum": 10,
+              "description": "How recent a connection must be (based on last_seen) to be considered active.",
+              "default": 90,
+              "title": "Window Sec"
+            },
+            "description": "How recent a connection must be (based on last_seen) to be considered active."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveConnectionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dataset-ids": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Get Dataset Ids",
+        "description": "Returns dataset_id(s) for the given url",
+        "operationId": "get_dataset_ids_dataset_ids_get",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data URL.",
+              "title": "Url"
+            },
+            "description": "Data URL."
+          },
+          {
+            "name": "existing_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Returns dataset_ids only for existing data.",
+              "default": false,
+              "title": "Existing Only"
+            },
+            "description": "Returns dataset_ids only for existing data."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Get Dataset Ids Dataset Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dataset-id": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Get Dataset Id",
+        "description": "Returns dataset_id for the given url",
+        "operationId": "get_dataset_id_dataset_id_get",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data URL.",
+              "title": "Url"
+            },
+            "description": "Data URL."
+          },
+          {
+            "name": "existing_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Returns dataset_id only for existing data.",
+              "default": false,
+              "title": "Existing Only"
+            },
+            "description": "Returns dataset_id only for existing data."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetIDResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dataset-info": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Get Dataset Info",
+        "description": "Returns dataset info for the given dataset_id: data URL and DP info.",
+        "operationId": "get_dataset_info_dataset_info_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "DataHub dataset_id.",
+              "default": "",
+              "title": "Dataset Id"
+            },
+            "description": "DataHub dataset_id."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dp/{dp_id}/{path}": {
+      "get": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Data Provider Get Request",
+        "description": "Forwards GET requests to dp_id DataProvider",
+        "operationId": "data_provider_get_request_dp__dp_id___path__get",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data provider's endpoint path.",
+              "title": "Path"
+            },
+            "description": "Data provider's endpoint path."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Data Provider Post Request",
+        "description": "Forwards POST requests to dp_id DataProvider",
+        "operationId": "data_provider_post_request_dp__dp_id___path__post",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data provider's endpoint path.",
+              "title": "Path"
+            },
+            "description": "Data provider's endpoint path."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dp-creds": {
+      "post": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Get Data Provider Creds",
+        "description": "Gets DP credentials for authenticated user.",
+        "operationId": "get_data_provider_creds_dp_creds_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "type": "object"
+                    }
+                  ],
+                  "title": "Response Get Data Provider Creds Dp Creds Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data-provider": {
+      "post": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Register Data Provider Post",
+        "description": "Registers a new data provider (preferred method).",
+        "operationId": "register_data_provider_post_data_provider_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataProviderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataProvider"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Register Data Provider",
+        "description": "Registers data provider.",
+        "operationId": "register_data_provider_data_provider_put",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID. Optional if dp_type provided.",
+              "default": "",
+              "title": "Id"
+            },
+            "description": "Data Provider ID. Optional if dp_type provided."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider name. Optional if id provided.",
+              "default": "",
+              "title": "Name"
+            },
+            "description": "Data Provider name. Optional if id provided."
+          },
+          {
+            "name": "description",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider description. Optional if id provided.",
+              "default": "",
+              "title": "Description"
+            },
+            "description": "Data Provider description. Optional if id provided."
+          },
+          {
+            "name": "dp_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderType",
+              "description": "Data Provider type. Optional if id provided."
+            },
+            "description": "Data Provider type. Optional if id provided."
+          },
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider additional unique ID (optional).",
+              "default": "",
+              "title": "Uid"
+            },
+            "description": "Data Provider additional unique ID (optional)."
+          },
+          {
+            "name": "auth_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Old authentication configuration ID. Use `ap_id` instead for new DPs.",
+              "default": "",
+              "title": "Auth Id"
+            },
+            "description": "Old authentication configuration ID. Use `ap_id` instead for new DPs."
+          },
+          {
+            "name": "ap_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Authentication Provider ID (optional).",
+              "default": "",
+              "title": "Ap Id"
+            },
+            "description": "Authentication Provider ID (optional)."
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/VisibilityLevel",
+              "description": "Data Provider visibility control.",
+              "default": "private"
+            },
+            "description": "Data Provider visibility control."
+          },
+          {
+            "name": "groups",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "List of user groups that have access (optional).",
+              "default": [],
+              "title": "Groups"
+            },
+            "description": "List of user groups that have access (optional)."
+          },
+          {
+            "name": "permissions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ProviderPermission"
+              },
+              "description": "List of permissions.",
+              "default": [
+                "list",
+                "read",
+                "write",
+                "delete"
+              ],
+              "title": "Permissions"
+            },
+            "description": "List of permissions."
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider URL (optional).",
+              "default": "",
+              "title": "Url"
+            },
+            "description": "Data Provider URL (optional)."
+          },
+          {
+            "name": "virtual_path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Virtual path for displaying or mounting DP data (optional).",
+              "default": "",
+              "title": "Virtual Path"
+            },
+            "description": "Virtual path for displaying or mounting DP data (optional)."
+          },
+          {
+            "name": "data_types",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/DataType"
+              },
+              "description": "List of data types served by Data Provider.",
+              "default": [],
+              "title": "Data Types"
+            },
+            "description": "List of data types served by Data Provider."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Parameters"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataProvider"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data-provider/{dp_id}": {
+      "delete": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Delete Data Provider",
+        "description": "Delete data provider",
+        "operationId": "delete_data_provider_data_provider__dp_id__delete",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Get Data Provider",
+        "operationId": "get_data_provider_data_provider__dp_id__get",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "resolve_user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Resolves 'user_id' in Data Provider URL.",
+              "default": true,
+              "title": "Resolve User"
+            },
+            "description": "Resolves 'user_id' in Data Provider URL."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataProvider"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data-providers": {
+      "get": {
+        "tags": [
+          "Data Provider"
+        ],
+        "summary": "Get Data Providers",
+        "description": "Return list of data providers accessible to the user",
+        "operationId": "get_data_providers_data_providers_get",
+        "parameters": [
+          {
+            "name": "permissions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/ProviderPermission"
+              },
+              "description": "Filter Data Provider by permissions list.",
+              "default": [],
+              "title": "Permissions"
+            },
+            "description": "Filter Data Provider by permissions list."
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Filter Data Provider by url it could return.",
+              "default": "",
+              "title": "Url"
+            },
+            "description": "Filter Data Provider by url it could return."
+          },
+          {
+            "name": "resolve_user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Resolves 'user_id' in Data Provider URL.",
+              "default": true,
+              "title": "Resolve User"
+            },
+            "description": "Resolves 'user_id' in Data Provider URL."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataProviderList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/request-data-list": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Request Data List",
+        "description": "Request data list without specifying DP ID",
+        "operationId": "request_data_list_request_data_list_get",
+        "parameters": [
+          {
+            "name": "dp_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Data Provider ID.",
+              "default": "",
+              "title": "Dp Id"
+            },
+            "description": "Data Provider ID."
+          },
+          {
+            "name": "types",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/DataType"
+              },
+              "description": "List data types to list.",
+              "default": [],
+              "title": "Types"
+            },
+            "description": "List data types to list."
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Path inside of Data Provider.",
+              "default": "",
+              "title": "Path"
+            },
+            "description": "Path inside of Data Provider."
+          },
+          {
+            "name": "dataset_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Alternative to dp_id and path, they could be decoded from dataset_id.",
+              "default": "",
+              "title": "Dataset Id"
+            },
+            "description": "Alternative to dp_id and path, they could be decoded from dataset_id."
+          },
+          {
+            "name": "folders_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Returns only folders if true.",
+              "default": false,
+              "title": "Folders Only"
+            },
+            "description": "Returns only folders if true."
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Filter objects by name.",
+              "default": "",
+              "title": "Filter"
+            },
+            "description": "Filter objects by name."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Do not return first 'offset' number of objects from the list.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "Do not return first 'offset' number of objects from the list."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Maximum limit of objects to be returned from the list.",
+              "default": 0,
+              "title": "Limit"
+            },
+            "description": "Maximum limit of objects to be returned from the list."
+          },
+          {
+            "name": "formats",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VolumeFormat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/FaultFormat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/HorizonFormat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MLNetworkFormat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ArchiveFormat"
+                  },
+                  {
+                    "$ref": "#/components/schemas/GenericFormat"
+                  }
+                ]
+              },
+              "description": "List of data formats to be listed.",
+              "default": [],
+              "title": "Formats"
+            },
+            "description": "List of data formats to be listed."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/query-data": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Query Data",
+        "description": "Returns available data information without converting it.",
+        "operationId": "query_data_query_data_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "DataHub dataset_id.",
+              "default": "",
+              "title": "Dataset Id"
+            },
+            "description": "DataHub dataset_id."
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/request-data": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Request Data",
+        "description": "Returns information how to access data, could trigger data conversion for some DPs.",
+        "operationId": "request_data_request_data_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestDataPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/request-data-delete": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Request Data Delete",
+        "description": "Triggers a delete job for the given dataset_id.\n\nBody:\n  - dataset_id: DataHub dataset ID or DP-specific URL-encoded id\n  - force_new: Force creation of a new delete job even if one exists\n  - cascade: Delete descendants under the dataset_id (DP-defined)\n  - parameters: Extra options for DP",
+        "operationId": "request_data_delete_request_data_delete_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestDataDeletePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ingestion-instructions": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Ingestion Instructions",
+        "description": "Returns instructions how to ingest data to DP. Also makes preparations for data upload.",
+        "operationId": "ingestion_instructions_ingestion_instructions_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ingest-data": {
+      "post": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "Ingest Data",
+        "description": "Finalizes data ingestion. Makes checks on the uploaded data and unlocks it for usage.",
+        "operationId": "ingest_data_ingest_data_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestDataQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "Get Status",
+        "operationId": "get_status_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataHubStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/{path}": {
+      "get": {
+        "summary": "Ui Endpoint",
+        "operationId": "ui_endpoint__path__get",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "APType": {
+        "type": "string",
+        "enum": [
+          "local",
+          "static",
+          "oidc_authcode",
+          "oidc_clientcredentials",
+          "sas_token",
+          "azure_managed_identity",
+          "aws_assume_role"
+        ],
+        "title": "APType"
+      },
+      "AWSSTSCreds": {
+        "properties": {
+          "access_key": {
+            "type": "string",
+            "title": "Access Key",
+            "description": "AWS access key ID."
+          },
+          "secret_key": {
+            "type": "string",
+            "title": "Secret Key",
+            "description": "AWS secret access key."
+          },
+          "identity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Id",
+            "description": "Cognito identity ID, if applicable."
+          },
+          "session_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token",
+            "description": "AWS session token, if applicable."
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region",
+            "description": "Default AWS region."
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Expiration UTC timestamp of the credentials."
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_key",
+          "secret_key"
+        ],
+        "title": "AWSSTSCreds",
+        "description": "Parameters for AWS STS credentials."
+      },
+      "AccessStatus": {
+        "type": "string",
+        "enum": [
+          "unknown",
+          "permitted",
+          "denied"
+        ],
+        "title": "AccessStatus"
+      },
+      "ActiveConnectionsResponse": {
+        "properties": {
+          "window_sec": {
+            "type": "integer",
+            "title": "Window Sec",
+            "description": "Time window in seconds for considering connections as active"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of active users"
+          },
+          "active_users": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveUserConnection"
+            },
+            "type": "array",
+            "title": "Active Users",
+            "description": "List of active users with their connection details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window_sec",
+          "count",
+          "active_users"
+        ],
+        "title": "ActiveConnectionsResponse",
+        "description": "Response model for the /auth/active-connections endpoint."
+      },
+      "ActiveUserConnection": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id",
+            "description": "User ID"
+          },
+          "connections": {
+            "type": "integer",
+            "title": "Connections",
+            "description": "Total number of connections for this user"
+          },
+          "client_ws": {
+            "type": "integer",
+            "title": "Client Ws",
+            "description": "Number of client WebSocket connections"
+          },
+          "dpws": {
+            "type": "integer",
+            "title": "Dpws",
+            "description": "Number of data provider WebSocket connections"
+          },
+          "dp_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dp Ids",
+            "description": "List of data provider IDs the user is connected to"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen",
+            "description": "Timestamp of the most recent activity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "connections",
+          "client_ws",
+          "dpws",
+          "dp_ids",
+          "last_seen"
+        ],
+        "title": "ActiveUserConnection",
+        "description": "Represents an active user connection with aggregated statistics."
+      },
+      "ArchiveFormat": {
+        "type": "string",
+        "enum": [
+          "zip",
+          "gz",
+          "tgz"
+        ],
+        "title": "ArchiveFormat"
+      },
+      "AuthenticationProvider": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Friendly display name."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Optional free-text description.",
+            "default": ""
+          },
+          "ap_type": {
+            "$ref": "#/components/schemas/APType",
+            "description": "Authentication Provider type (e.g., 'local', 'static', ...).",
+            "default": "local"
+          },
+          "csp_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CSPType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cloud service provider type (e.g., 'aws', 'azure')."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility scope: ['private', 'shared_groups', 'shared_all'] (cannot be 'shared_private')."
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "List of groups that can use this AP (if shared)."
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalParams"
+              },
+              {
+                "$ref": "#/components/schemas/AzureKeysCreds"
+              },
+              {
+                "$ref": "#/components/schemas/AWSSTSCreds"
+              },
+              {
+                "$ref": "#/components/schemas/OIDCAuthCodeParams"
+              },
+              {
+                "$ref": "#/components/schemas/OIDCClientCredentialsParams"
+              }
+            ],
+            "title": "Parameters",
+            "description": "Type-specific authentication settings."
+          },
+          "dp_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProviderType"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dp Types",
+            "description": "Optional list of DP types (`aws`, `azure`, `osdu`, `file`, `petrel`) that this AP can serve. Used for automatic DP->AP matching."
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProviderPermission"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permissions",
+            "description": "Optional upper-bound on what DataHub may do with credentials from this AP. If omitted, all `[list, read, write, delete]` are allowed."
+          },
+          "is_primary": {
+            "type": "boolean",
+            "title": "Is Primary",
+            "description": "True if this AP is DataHub's main identity provider. Only allowed for `local` or `oidc_authcode` types.",
+            "default": false
+          },
+          "primary_ap_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Ap Id",
+            "description": "Only set when `is_primary=false`. Reference to the primary AP that was used to create this AP."
+          },
+          "ap_id": {
+            "type": "string",
+            "title": "Ap Id",
+            "description": "Unique, immutable identifier. Computed as md5(name, owner) for non-primary APs, or md5(name, owner, iss, aud) for primary APs."
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner",
+            "description": "User ID who registered this AP."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "DataHub build tag that last modified this AP.",
+            "default": "1.1.31"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "visibility",
+          "ap_id",
+          "owner"
+        ],
+        "title": "AuthenticationProvider"
+      },
+      "AuthenticationProviderList": {
+        "properties": {
+          "result": {
+            "items": {
+              "$ref": "#/components/schemas/AuthenticationProvider"
+            },
+            "type": "array",
+            "title": "Result",
+            "description": "List of authentication providers."
+          }
+        },
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "title": "AuthenticationProviderList"
+      },
+      "AuthenticationProviderRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Friendly display name."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Optional free-text description.",
+            "default": ""
+          },
+          "ap_type": {
+            "$ref": "#/components/schemas/APType",
+            "description": "Authentication Provider type (e.g., 'local', 'static', ...).",
+            "default": "local"
+          },
+          "csp_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CSPType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cloud service provider type (e.g., 'aws', 'azure')."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility scope: ['private', 'shared_groups', 'shared_all'] (cannot be 'shared_private')."
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "List of groups that can use this AP (if shared)."
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalParams"
+              },
+              {
+                "$ref": "#/components/schemas/AzureKeysCreds"
+              },
+              {
+                "$ref": "#/components/schemas/AWSSTSCreds"
+              },
+              {
+                "$ref": "#/components/schemas/OIDCAuthCodeParams"
+              },
+              {
+                "$ref": "#/components/schemas/OIDCClientCredentialsParams"
+              }
+            ],
+            "title": "Parameters",
+            "description": "Type-specific authentication settings."
+          },
+          "dp_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProviderType"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dp Types",
+            "description": "Optional list of DP types (`aws`, `azure`, `osdu`, `file`, `petrel`) that this AP can serve. Used for automatic DP->AP matching."
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProviderPermission"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permissions",
+            "description": "Optional upper-bound on what DataHub may do with credentials from this AP. If omitted, all `[list, read, write, delete]` are allowed."
+          },
+          "is_primary": {
+            "type": "boolean",
+            "title": "Is Primary",
+            "description": "True if this AP is DataHub's main identity provider. Only allowed for `local` or `oidc_authcode` types.",
+            "default": false
+          },
+          "primary_ap_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Ap Id",
+            "description": "Only set when `is_primary=false`. Reference to the primary AP that was used to create this AP."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "visibility"
+        ],
+        "title": "AuthenticationProviderRequest"
+      },
+      "AzureKeysCreds": {
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "title": "Account Name",
+            "description": "Azure storage account name."
+          },
+          "account_key": {
+            "type": "string",
+            "title": "Account Key",
+            "description": "Azure storage account key."
+          },
+          "account_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Url",
+            "description": "Azure storage account URL."
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_name",
+          "account_key"
+        ],
+        "title": "AzureKeysCreds",
+        "description": "Parameters for Azure static credentials (non-expiring keys/secrets)."
+      },
+      "CSPType": {
+        "type": "string",
+        "enum": [
+          "azure",
+          "aws"
+        ],
+        "title": "CSPType"
+      },
+      "ConnectionType": {
+        "type": "string",
+        "enum": [
+          "connection_string",
+          "security_plugin",
+          "so_security_plugin",
+          "signed_url"
+        ],
+        "title": "ConnectionType"
+      },
+      "DBCredentials": {
+        "properties": {
+          "db_connection_string": {
+            "type": "string",
+            "title": "Db Connection String",
+            "description": "Cloud database connection string for database access (MongoDB, CosmosDB, DocumentDB)."
+          },
+          "db_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Name",
+            "description": "Name of the database."
+          },
+          "max_throughput": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Throughput",
+            "description": "Database throughput setting (autoscale max RU/s). Only applicable for CosmosDB."
+          }
+        },
+        "type": "object",
+        "required": [
+          "db_connection_string"
+        ],
+        "title": "DBCredentials",
+        "description": "Response model for database credentials and connection information.\nContains cloud database connection details and configuration."
+      },
+      "DataHubStatusResponse": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Version of the DataHub.",
+            "default": "1.1.31"
+          },
+          "auth_type": {
+            "$ref": "#/components/schemas/APType",
+            "description": "DataHub authentication type.",
+            "default": "local"
+          }
+        },
+        "type": "object",
+        "title": "DataHubStatusResponse"
+      },
+      "DataListResponse": {
+        "properties": {
+          "result": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FolderDatasetItem"
+                },
+                {
+                  "$ref": "#/components/schemas/ObjectDatasetItem"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Result",
+            "description": "List of data and folder items."
+          },
+          "continuation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation Token",
+            "description": "Continuation token for the next page."
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset",
+            "description": "Offset or the next page."
+          },
+          "dp_info": {
+            "$ref": "#/components/schemas/DataProvider",
+            "description": "Data provider information."
+          }
+        },
+        "type": "object",
+        "required": [
+          "result",
+          "dp_info"
+        ],
+        "title": "DataListResponse",
+        "description": "Used as response model for listing data in the data provider.\nEndpoint: POST <dh_url>/request-data-list"
+      },
+      "DataProvider": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Data provider ID.",
+            "default": ""
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "description": "Additional unique identifier (optional).",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data provider."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Description of the data provider.",
+            "default": ""
+          },
+          "dp_type": {
+            "$ref": "#/components/schemas/ProviderType",
+            "description": "Data provider type.",
+            "default": "file"
+          },
+          "ap_id": {
+            "type": "string",
+            "title": "Ap Id",
+            "description": "Authentication Provider ID for the data provider.",
+            "default": ""
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility/access level of the provider.",
+            "default": "private"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "User groups with access to the provider."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL of the data root location.",
+            "default": ""
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/DataProviderCapabilities",
+            "description": "Capabilities of the data provider."
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPermission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Permissions for the data provider."
+          },
+          "virtual_path": {
+            "type": "string",
+            "title": "Virtual Path",
+            "description": "Virtual mount path. Could be used for FAST.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Status of the data provider.",
+            "default": "offline"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            },
+            "type": "array",
+            "title": "Data Types",
+            "description": "List of data types supported by this provider."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data provider."
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner",
+            "description": "Owner of the data provider."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Version of the DataHub that created this data provider.",
+            "default": "1.1.31"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "owner"
+        ],
+        "title": "DataProvider",
+        "description": "Used as response model for creating data provider.\nEndpoint: POST <dh_url>/data-provider"
+      },
+      "DataProviderCapabilities": {
+        "properties": {
+          "structure": {
+            "$ref": "#/components/schemas/StructureType",
+            "description": "Data organization model exposed by the data provider.",
+            "default": "hierarchical"
+          }
+        },
+        "type": "object",
+        "title": "DataProviderCapabilities"
+      },
+      "DataProviderList": {
+        "properties": {
+          "result": {
+            "items": {
+              "$ref": "#/components/schemas/UserDataProvider-Output"
+            },
+            "type": "array",
+            "title": "Result",
+            "description": "List of data providers."
+          }
+        },
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "title": "DataProviderList",
+        "description": "Used as response model for listing data providers.\nEndpoint: GET <dh_url>/data-providers"
+      },
+      "DataProviderRequest": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Data provider ID.",
+            "default": ""
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "description": "Additional unique identifier (optional).",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data provider."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Description of the data provider.",
+            "default": ""
+          },
+          "dp_type": {
+            "$ref": "#/components/schemas/ProviderType",
+            "description": "Data provider type.",
+            "default": "file"
+          },
+          "ap_id": {
+            "type": "string",
+            "title": "Ap Id",
+            "description": "Authentication Provider ID for the data provider.",
+            "default": ""
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility/access level of the provider.",
+            "default": "private"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "User groups with access to the provider."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL of the data root location.",
+            "default": ""
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/DataProviderCapabilities",
+            "description": "Capabilities of the data provider."
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPermission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Permissions for the data provider."
+          },
+          "virtual_path": {
+            "type": "string",
+            "title": "Virtual Path",
+            "description": "Virtual mount path. Could be used for FAST.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Status of the data provider.",
+            "default": "offline"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            },
+            "type": "array",
+            "title": "Data Types",
+            "description": "List of data types supported by this provider."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data provider."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DataProviderRequest",
+        "description": "Used as request model for creating data provider.\nEndpoint: POST <dh_url>/data-provider"
+      },
+      "DataType": {
+        "type": "string",
+        "enum": [
+          "volume",
+          "fault",
+          "geobody",
+          "horizon",
+          "mlnetwork",
+          "archive",
+          "generic",
+          "unknown"
+        ],
+        "title": "DataType"
+      },
+      "DatasetIDResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Dataset ID"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DatasetIDResponse",
+        "description": "Used as response model for dataset ID.\nEndpoint: GET <dh_url>/dataset-id"
+      },
+      "DatasetInfo": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Dataset ID"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Dataset URL"
+          },
+          "dp": {
+            "$ref": "#/components/schemas/DataProvider",
+            "description": "Data Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "url",
+          "dp"
+        ],
+        "title": "DatasetInfo",
+        "description": "Used as response model for dataset information.\nEndpoint: GET <dh_url>/dataset-info"
+      },
+      "FaultFormat": {
+        "type": "string",
+        "enum": [
+          "cha",
+          "flt",
+          "hsf",
+          "hsfremote",
+          "pfault"
+        ],
+        "title": "FaultFormat"
+      },
+      "FolderDatasetItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The folder name.",
+            "default": ""
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The relative path to the folder inside of data provider.",
+            "default": ""
+          },
+          "type": {
+            "type": "string",
+            "const": "folder",
+            "title": "Type",
+            "description": "The type of the item. For folder items, this is 'folder'."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "The URL to access the object directly."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for folder item."
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Folder path dataset ID.",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "FolderDatasetItem",
+        "description": "Used to represent a folder item in the dataset data provider."
+      },
+      "GenericFormat": {
+        "type": "string",
+        "enum": [
+          "generic",
+          "unknown"
+        ],
+        "title": "GenericFormat"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HorizonFormat": {
+        "type": "string",
+        "enum": [
+          "cha",
+          "hrz",
+          "ts",
+          "vds",
+          "vdsremote",
+          "phorizon"
+        ],
+        "title": "HorizonFormat"
+      },
+      "IngestDataQuery": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data to be ingested."
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "Request ID.",
+            "default": ""
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Ingestion path inside of DP (path or path_dataset_id should be provided).",
+            "default": ""
+          },
+          "path_dataset_id": {
+            "type": "string",
+            "title": "Path Dataset Id",
+            "description": "Ingestion dataset_id of the path inside of DP.",
+            "default": ""
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL of the data.",
+            "default": ""
+          },
+          "type": {
+            "$ref": "#/components/schemas/DataType",
+            "description": "Type of the data.",
+            "default": "volume"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeFormat"
+              },
+              {
+                "$ref": "#/components/schemas/FaultFormat"
+              },
+              {
+                "$ref": "#/components/schemas/HorizonFormat"
+              },
+              {
+                "$ref": "#/components/schemas/MLNetworkFormat"
+              },
+              {
+                "$ref": "#/components/schemas/ArchiveFormat"
+              },
+              {
+                "$ref": "#/components/schemas/GenericFormat"
+              }
+            ],
+            "title": "Format",
+            "description": "Format of the data.",
+            "default": "vds"
+          },
+          "connection_string": {
+            "type": "string",
+            "title": "Connection String",
+            "description": "Connection string.",
+            "default": ""
+          },
+          "security_plugin": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Security Plugin",
+            "description": "Security plugin parameters."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data request."
+          },
+          "dp_id": {
+            "type": "string",
+            "title": "Dp Id",
+            "description": "Data provider ID."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "dp_id"
+        ],
+        "title": "IngestDataQuery",
+        "description": "Used to send data ingestion request to the data provider.\nEndpoint: POST <dh_url>/ingest-data"
+      },
+      "IngestQuery": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data to be ingested."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Description of the data to be ingested.",
+            "default": ""
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Ingestion path inside of DP (path or path_dataset_id should be provided).",
+            "default": ""
+          },
+          "path_dataset_id": {
+            "type": "string",
+            "title": "Path Dataset Id",
+            "description": "Ingestion dataset_id of the path inside of DP.",
+            "default": ""
+          },
+          "type": {
+            "$ref": "#/components/schemas/DataType",
+            "description": "Type of the data.",
+            "default": "volume"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeFormat"
+              },
+              {
+                "$ref": "#/components/schemas/FaultFormat"
+              },
+              {
+                "$ref": "#/components/schemas/HorizonFormat"
+              },
+              {
+                "$ref": "#/components/schemas/MLNetworkFormat"
+              },
+              {
+                "$ref": "#/components/schemas/ArchiveFormat"
+              },
+              {
+                "$ref": "#/components/schemas/GenericFormat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format",
+            "description": "Desired ingested format of the data."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data ingestion."
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Type of connection string. DP will decide the best type if not provided."
+          },
+          "dp_id": {
+            "type": "string",
+            "title": "Dp Id",
+            "description": "Data provider ID."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "dp_id"
+        ],
+        "title": "IngestQuery",
+        "description": "Used to get ingestion instructions from to the data provider.\nEndpoint: POST <dh_url>/ingestion-instructions"
+      },
+      "LocalParams": {
+        "properties": {},
+        "type": "object",
+        "title": "LocalParams",
+        "description": "Parameters for local authentication (no additional settings required)."
+      },
+      "MLNetworkFormat": {
+        "type": "string",
+        "enum": [
+          "h5"
+        ],
+        "title": "MLNetworkFormat"
+      },
+      "OIDCAuthCodeParams": {
+        "properties": {
+          "clientid": {
+            "type": "string",
+            "title": "Clientid",
+            "description": "OAuth2 client identifier."
+          },
+          "clientsecret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientsecret",
+            "description": "OAuth2 client secret."
+          },
+          "tokenurl": {
+            "type": "string",
+            "title": "Tokenurl",
+            "description": "URL to obtain the OAuth2 token."
+          },
+          "authurl": {
+            "type": "string",
+            "title": "Authurl",
+            "description": "URL to initiate OAuth2 authorization."
+          },
+          "redirecturl": {
+            "type": "string",
+            "title": "Redirecturl",
+            "description": "Redirect URL after authentication."
+          },
+          "scopes": {
+            "type": "string",
+            "title": "Scopes",
+            "description": "Space-separated list of OAuth2 scopes (e.g., 'openid')."
+          },
+          "useridclaim": {
+            "type": "string",
+            "title": "Useridclaim",
+            "description": "JWT claim used to identify the user (e.g., 'email').",
+            "default": "unique_name"
+          },
+          "usertokentype": {
+            "$ref": "#/components/schemas/TokenType",
+            "description": "JWT token type that contains claim used to identify the user (e.g., 'access_token' or 'id_token').",
+            "default": "access_token"
+          },
+          "groupsclaim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupsclaim",
+            "description": "JWT claim used to identify the user groups (e.g., 'groups').",
+            "default": "groups"
+          },
+          "groupstokentype": {
+            "$ref": "#/components/schemas/TokenType",
+            "description": "JWT token type that contains claim used to identify the user groups (e.g., 'access_token' or 'id_token').",
+            "default": "access_token"
+          },
+          "jwk": {
+            "type": "string",
+            "title": "Jwk",
+            "description": "URL for the JSON Web Key Set used to validate tokens."
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource",
+            "description": "Optional resource identifier for additional clients."
+          },
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience",
+            "description": "Optional audience value."
+          },
+          "cognitoidpool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cognitoidpool",
+            "description": "Optional Cognito identity pool for AWS Cognito."
+          },
+          "sslpem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sslpem",
+            "description": "PEM bundle containing client certificate and private key. If a file path is supplied, DataHub will read it and store the bundle, never the path."
+          }
+        },
+        "type": "object",
+        "required": [
+          "clientid",
+          "tokenurl",
+          "authurl",
+          "redirecturl",
+          "scopes",
+          "jwk"
+        ],
+        "title": "OIDCAuthCodeParams",
+        "description": "Parameters for OAuth2/OIDC authorization code flow."
+      },
+      "OIDCAuthCodeRequest": {
+        "properties": {
+          "redirect_uri": {
+            "type": "string",
+            "title": "Redirect Uri",
+            "description": "Redirect URL."
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id",
+            "description": "Client ID.",
+            "default": "dh-client-id"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State",
+            "description": "Client state."
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Auth Code."
+          },
+          "grant_type": {
+            "type": "string",
+            "title": "Grant Type",
+            "description": "Grant Type.",
+            "default": "authorization_code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "redirect_uri",
+          "code"
+        ],
+        "title": "OIDCAuthCodeRequest"
+      },
+      "OIDCClientCredentialsParams": {
+        "properties": {
+          "clientid": {
+            "type": "string",
+            "title": "Clientid",
+            "description": "OAuth2 client identifier."
+          },
+          "clientsecret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientsecret",
+            "description": "OAuth2 client secret."
+          },
+          "tokenurl": {
+            "type": "string",
+            "title": "Tokenurl",
+            "description": "URL to obtain OAuth2 token."
+          },
+          "scopes": {
+            "type": "string",
+            "title": "Scopes",
+            "description": "Space-separated OAuth2 scopes."
+          },
+          "sslpem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sslpem",
+            "description": "PEM bundle containing client certificate and private key. If a file path is supplied, DataHub will read it and store the bundle, never the path."
+          }
+        },
+        "type": "object",
+        "required": [
+          "clientid",
+          "tokenurl",
+          "scopes"
+        ],
+        "title": "OIDCClientCredentialsParams",
+        "description": "Parameters for OAuth2 client credentials flow (machine-to-machine)."
+      },
+      "ObjectDatasetItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The object item name (e.g., 'some_volume')."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "The relative path inside of data provider (e.g., 'some/path')."
+          },
+          "type": {
+            "$ref": "#/components/schemas/DataType",
+            "description": "The type of the item. For volume items, this is 'volume'.",
+            "default": "unknown"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeFormat"
+              },
+              {
+                "$ref": "#/components/schemas/FaultFormat"
+              },
+              {
+                "$ref": "#/components/schemas/HorizonFormat"
+              },
+              {
+                "$ref": "#/components/schemas/MLNetworkFormat"
+              },
+              {
+                "$ref": "#/components/schemas/ArchiveFormat"
+              },
+              {
+                "$ref": "#/components/schemas/GenericFormat"
+              }
+            ],
+            "title": "Format",
+            "description": "The format of the item [vds, vdsremote, cha, ...].",
+            "default": "unknown"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size",
+            "description": "Size of the object in bytes."
+          },
+          "last_modified": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Modified",
+            "description": "Last modified UTC timestamp of the object."
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "The URL to access the object directly."
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObjectParameters"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume-specific parameters including object dimensions."
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Dataset ID.",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "ObjectDatasetItem",
+        "description": "Used to represent an object item in the dataset data provider."
+      },
+      "ObjectParameters": {
+        "properties": {
+          "dim0_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dim0 Size",
+            "description": "The size for dimension 0 of the object."
+          },
+          "dim1_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dim1 Size",
+            "description": "The size for dimension 1 of the object."
+          },
+          "dim2_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dim2 Size",
+            "description": "The size for dimension 2 of the 3D object. May be 0 or not present for horizon objects."
+          }
+        },
+        "type": "object",
+        "title": "ObjectParameters",
+        "description": "Used to represent object-specific parameters."
+      },
+      "ProviderPermission": {
+        "type": "string",
+        "enum": [
+          "read",
+          "write",
+          "list",
+          "delete",
+          "ingest"
+        ],
+        "title": "ProviderPermission"
+      },
+      "ProviderType": {
+        "type": "string",
+        "enum": [
+          "aws",
+          "azure",
+          "file",
+          "osdu",
+          "petrel"
+        ],
+        "title": "ProviderType"
+      },
+      "RequestDataDeletePayload": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Dataset ID to delete.",
+            "default": ""
+          },
+          "force_new": {
+            "type": "boolean",
+            "title": "Force New",
+            "description": "Force creation of a new delete job even if one already exists.",
+            "default": false
+          },
+          "cascade": {
+            "type": "boolean",
+            "title": "Cascade",
+            "description": "If true, delete all descendant items under the dataset_id.",
+            "default": false
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the delete request."
+          }
+        },
+        "type": "object",
+        "title": "RequestDataDeletePayload",
+        "description": "Used to send delete-data request to the data provider.\nEndpoint: POST <dh_url>/request-data-delete"
+      },
+      "RequestDataPayload": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data requested.",
+            "default": ""
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the data.",
+            "default": ""
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "Dataset ID.",
+            "default": ""
+          },
+          "format": {
+            "$ref": "#/components/schemas/VolumeFormat",
+            "description": "Format of the data.",
+            "default": "vds"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DataType",
+            "description": "Type of the data.",
+            "default": "volume"
+          },
+          "force_new": {
+            "type": "boolean",
+            "title": "Force New",
+            "description": "Force to start new data request/conversion.",
+            "default": false
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Type of connection string. DP will decide the best type if not provided."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data request."
+          }
+        },
+        "type": "object",
+        "title": "RequestDataPayload",
+        "description": "Used to send data request to the data provider.\nEndpoint: POST <dh_url>/request-data"
+      },
+      "ServiceStatus": {
+        "type": "string",
+        "enum": [
+          "offline",
+          "pending",
+          "online",
+          "running"
+        ],
+        "title": "ServiceStatus"
+      },
+      "StructureType": {
+        "type": "string",
+        "enum": [
+          "flat",
+          "hierarchical"
+        ],
+        "title": "StructureType"
+      },
+      "TokenType": {
+        "type": "string",
+        "enum": [
+          "access_token",
+          "id_token",
+          "sts_creds"
+        ],
+        "title": "TokenType"
+      },
+      "UserDataProvider-Input": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Data provider ID.",
+            "default": ""
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "description": "Additional unique identifier (optional).",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data provider."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Description of the data provider.",
+            "default": ""
+          },
+          "dp_type": {
+            "$ref": "#/components/schemas/ProviderType",
+            "description": "Data provider type.",
+            "default": "file"
+          },
+          "ap_id": {
+            "type": "string",
+            "title": "Ap Id",
+            "description": "Authentication Provider ID for the data provider.",
+            "default": ""
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility/access level of the provider.",
+            "default": "private"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "User groups with access to the provider."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL of the data root location.",
+            "default": ""
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/DataProviderCapabilities",
+            "description": "Capabilities of the data provider."
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPermission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Permissions for the data provider."
+          },
+          "virtual_path": {
+            "type": "string",
+            "title": "Virtual Path",
+            "description": "Virtual mount path. Could be used for FAST.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Status of the data provider.",
+            "default": "offline"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            },
+            "type": "array",
+            "title": "Data Types",
+            "description": "List of data types supported by this provider."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data provider."
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner",
+            "description": "Owner of the data provider."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Version of the DataHub that created this data provider.",
+            "default": "1.1.31"
+          },
+          "access_status": {
+            "$ref": "#/components/schemas/AccessStatus",
+            "description": "Per-user access to underlying storage (Azure Blob, S3, etc.).",
+            "default": "unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "owner"
+        ],
+        "title": "UserDataProvider",
+        "description": "Used for DP instance for a specific user."
+      },
+      "UserDataProvider-Output": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Data provider ID.",
+            "default": ""
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid",
+            "description": "Additional unique identifier (optional).",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the data provider."
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "Description of the data provider.",
+            "default": ""
+          },
+          "dp_type": {
+            "$ref": "#/components/schemas/ProviderType",
+            "description": "Data provider type.",
+            "default": "file"
+          },
+          "ap_id": {
+            "type": "string",
+            "title": "Ap Id",
+            "description": "Authentication Provider ID for the data provider.",
+            "default": ""
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityLevel",
+            "description": "Visibility/access level of the provider.",
+            "default": "private"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "User groups with access to the provider."
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "URL of the data root location.",
+            "default": ""
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/DataProviderCapabilities",
+            "description": "Capabilities of the data provider."
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPermission"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Permissions for the data provider."
+          },
+          "virtual_path": {
+            "type": "string",
+            "title": "Virtual Path",
+            "description": "Virtual mount path. Could be used for FAST.",
+            "default": ""
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Status of the data provider.",
+            "default": "offline"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            },
+            "type": "array",
+            "title": "Data Types",
+            "description": "List of data types supported by this provider."
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Parameters",
+            "description": "Additional parameters for the data provider."
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner",
+            "description": "Owner of the data provider."
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Version of the DataHub that created this data provider.",
+            "default": "1.1.31"
+          },
+          "access_status": {
+            "$ref": "#/components/schemas/AccessStatus",
+            "description": "Per-user access to underlying storage (Azure Blob, S3, etc.).",
+            "default": "unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "owner"
+        ],
+        "title": "UserDataProvider",
+        "description": "Used for DP instance for a specific user."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VisibilityLevel": {
+        "type": "string",
+        "enum": [
+          "private",
+          "shared_private",
+          "shared_all",
+          "shared_groups"
+        ],
+        "title": "VisibilityLevel",
+        "enumDescriptions": {
+          "private": "Private access to a resource, visible only to the owner.",
+          "shared_private": "Private access to a user's own resource, visible to all users.",
+          "shared_all": "Shared access to a resource, visible to all users.",
+          "shared_groups": "Shared access to a resource, visible only to members of specific groups."
+        }
+      },
+      "VolumeFormat": {
+        "type": "string",
+        "enum": [
+          "segy",
+          "vds",
+          "vdsremote",
+          "vt",
+          "zgy"
+        ],
+        "title": "VolumeFormat"
+      }
+    }
+  }
+}
