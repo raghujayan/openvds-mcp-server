@@ -7,7 +7,7 @@ services:
     volumes:
       # Mount data sources for profile switching
       # ES catalog stores paths as /vds-data/... which gets translated at runtime
-      - /Volumes/FATSO/VDS:/mnt/fatso:ro        # Corporate Store (local SSD) - default
+      - /Volumes/FATSO/VDS:/mnt/fatso:ro        # Seismic Archive (local SSD) - default
       # NOTE: Hue mount added dynamically by start-all.sh if VPN connected
       # Mount source code for development (uses latest code without rebuilding image)
       - ./src:/app/src:ro

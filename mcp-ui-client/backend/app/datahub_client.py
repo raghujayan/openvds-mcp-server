@@ -155,7 +155,7 @@ class DataHubClient:
 
     async def get_data_provider(self, dp_id: str) -> Optional[DataProvider]:
         """
-        Get a specific data provider by ID.
+        Get a specific data provider by ID (filters from list).
 
         Args:
             dp_id: Data provider ID
@@ -168,6 +168,20 @@ class DataHubClient:
             if provider.id == dp_id:
                 return provider
         return None
+
+    async def get_data_provider_by_id(self, dp_id: str) -> Dict[str, Any]:
+        """
+        Get a specific data provider by ID using direct API call.
+
+        More efficient than filtering the full list.
+
+        Args:
+            dp_id: Data provider ID
+
+        Returns:
+            Data provider details dict
+        """
+        return await self._request("GET", f"/data-provider/{dp_id}")
 
     # =========================================================================
     # Data List API
@@ -261,6 +275,60 @@ class DataHubClient:
                 ))
 
         return vds_datasets
+
+    # =========================================================================
+    # Request Data API
+    # =========================================================================
+
+    async def request_data(
+        self,
+        name: str = "",
+        path: str = "",
+        dataset_id: str = "",
+        format: str = "vds",
+        data_type: str = "volume",
+        force_new: bool = False,
+        parameters: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Request data access, which may trigger data conversion for some providers.
+
+        Args:
+            name: Name of the data requested
+            path: Path to the data
+            dataset_id: Dataset ID (alternative to name+path)
+            format: Data format (e.g., 'vds')
+            data_type: Data type (e.g., 'volume')
+            force_new: Force new data request/conversion
+            parameters: Additional parameters
+
+        Returns:
+            Data access information dict
+        """
+        payload: Dict[str, Any] = {
+            "name": name,
+            "path": path,
+            "dataset_id": dataset_id,
+            "format": format,
+            "type": data_type,
+            "force_new": force_new,
+        }
+        if parameters:
+            payload["parameters"] = parameters
+
+        return await self._request("POST", "/request-data", json=payload)
+
+    async def get_dataset_info(self, dataset_id: str) -> Dict[str, Any]:
+        """
+        Get dataset info including data URL and data provider info.
+
+        Args:
+            dataset_id: DataHub dataset ID
+
+        Returns:
+            Dict with dataset_id, url, and dp (data provider) info
+        """
+        return await self._request("GET", "/dataset-info", params={"dataset_id": dataset_id})
 
     # =========================================================================
     # Credentials API

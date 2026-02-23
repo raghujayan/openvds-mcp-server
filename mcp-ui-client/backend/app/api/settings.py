@@ -6,11 +6,10 @@ DataHub configuration, ScaleOut configuration, and data provider selection.
 """
 
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse, HTMLResponse
 
 from ..settings_store import get_settings_store
 from ..datahub_client import get_datahub_client, reset_datahub_client
@@ -18,7 +17,6 @@ from ..datahub_client import get_datahub_client, reset_datahub_client
 logger = logging.getLogger("settings-api")
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
-
 
 # =============================================================================
 # Request/Response Models
@@ -178,141 +176,86 @@ async def list_datahub_providers() -> Dict[str, Any]:
 
 
 # =============================================================================
-# DataHub SSO Authentication
+# DataHub Authentication (Manual Token)
 # =============================================================================
 
-# Store tokens in memory (in production, use secure session storage)
-_datahub_tokens: Dict[str, str] = {}
+# In-memory token storage
+_datahub_tokens: Dict[str, Any] = {}
 
 
-@router.get("/datahub/login")
-async def datahub_login():
+@router.get("/datahub/login-url")
+async def get_datahub_login_url() -> Dict[str, Any]:
     """
-    Initiate DataHub SSO login.
+    Get the DataHub login URL for manual browser login.
 
-    Redirects to DataHub's OAuth login page, which will redirect to Microsoft SSO.
-    After authentication, user is redirected back to /api/settings/datahub/callback.
+    The user should open this URL, complete SSO, then extract the
+    auth token from browser DevTools to paste into the token field.
     """
     store = get_settings_store()
     datahub_url = store.get_datahub_url()
+    return {
+        "url": datahub_url,
+        "instructions": [
+            "1. Click 'Open DataHub' to log in via Microsoft SSO",
+            "2. After login, open DevTools (F12) > Network tab",
+            "3. Refresh the DataHub page",
+            "4. Click any API request (e.g. data-providers)",
+            "5. Find the 'Authorization' header in the request headers",
+            "6. Copy the token value (after 'Bearer ')",
+            "7. Paste it in the token field below",
+        ],
+    }
 
-    # Callback URL - where DataHub will redirect after SSO
-    callback_url = "http://localhost:8000/api/settings/datahub/callback"
 
-    # Redirect to DataHub login
-    login_url = f"{datahub_url}/auth/login?callback_url={callback_url}"
-
-    return RedirectResponse(url=login_url)
-
-
-@router.get("/datahub/callback")
-async def datahub_callback(
-    request: Request,
-    code: Optional[str] = None,
-    token: Optional[str] = None,
-    access_token: Optional[str] = None,
-    id_token: Optional[str] = None,
-    error: Optional[str] = None
-):
+@router.post("/datahub/cli-token")
+async def datahub_cli_token(request: Request) -> Dict[str, Any]:
     """
-    Handle DataHub SSO callback.
+    Set DataHub token from manual entry.
 
-    DataHub redirects here after successful authentication with a token or code.
+    Accepts a Bearer token string and stores it for DataHub API calls.
     """
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    token = body.get("token", "").strip()
 
-    # Log all query params for debugging
-    all_params = dict(request.query_params)
-    logger.info(f"DataHub callback received params: {all_params}")
+    if not token:
+        return {
+            "success": False,
+            "error": "No token provided.",
+            "hint": "Use 'Login with Microsoft' or paste a Bearer token.",
+        }
 
-    if error:
-        return HTMLResponse(content=f"""
-        <html>
-        <head><title>Authentication Failed</title></head>
-        <body style="font-family: sans-serif; padding: 40px; background: #2c323a; color: #fff;">
-            <h2>Authentication Failed</h2>
-            <p style="color: #ef4444;">{error}</p>
-            <p>You can close this window.</p>
-            <script>
-                if (window.opener) {{
-                    window.opener.postMessage({{ type: 'datahub-auth-error', error: '{error}' }}, '*');
-                    setTimeout(() => window.close(), 2000);
-                }}
-            </script>
-        </body>
-        </html>
-        """, status_code=400)
+    # Store the token
+    _datahub_tokens['current'] = token
+    _datahub_tokens['auth_method'] = 'manual'
+    reset_datahub_client()
 
-    # Try various token formats DataHub might send
-    auth_token = access_token or token or code or id_token
-
-    # Also check for token in fragment (won't be in query params, but log for debugging)
-    if not auth_token:
-        # Check if there's any token-like parameter
-        for key, value in all_params.items():
-            if 'token' in key.lower() or key == 'code':
-                auth_token = value
-                break
-
-    if auth_token:
-        _datahub_tokens['current'] = auth_token
-        logger.info(f"DataHub authentication successful, token length: {len(auth_token)}")
-
-        return HTMLResponse(content="""
-        <html>
-        <head><title>Authentication Successful</title></head>
-        <body style="font-family: sans-serif; padding: 40px; background: #2c323a; color: #fff;">
-            <h2 style="color: #22c55e;">Authentication Successful!</h2>
-            <p>You are now logged in to DataHub.</p>
-            <p>This window will close automatically...</p>
-            <script>
-                if (window.opener) {
-                    window.opener.postMessage({ type: 'datahub-auth-success' }, '*');
-                    setTimeout(() => window.close(), 1500);
-                }
-            </script>
-        </body>
-        </html>
-        """)
-
-    # No token received - show what we got and provide manual option
-    params_str = ", ".join(f"{k}={v[:20]}..." if len(str(v)) > 20 else f"{k}={v}" for k, v in all_params.items()) if all_params else "none"
-    logger.warning(f"DataHub callback received no token. Params: {params_str}")
-
-    return HTMLResponse(content=f"""
-    <html>
-    <head><title>Authentication</title></head>
-    <body style="font-family: sans-serif; padding: 40px; background: #2c323a; color: #fff;">
-        <h2>Authentication Callback</h2>
-        <p style="color: #f59e0b;">No authentication token received from DataHub.</p>
-        <p style="color: #9ca3af; font-size: 13px;">Received parameters: {params_str}</p>
-        <p style="margin-top: 20px;">DataHub may use cookie-based authentication. Try accessing DataHub directly:</p>
-        <a href="https://datahub-qa-uat-1-1-31.azure.bluware.com" target="_blank"
-           style="color: #3b82f6; text-decoration: underline;">
-            Open DataHub
-        </a>
-        <p style="margin-top: 20px; color: #9ca3af;">After logging in to DataHub, close this window and try again.</p>
-        <button onclick="window.close()" style="margin-top: 20px; padding: 10px 20px; background: #4b5563; border: none; border-radius: 6px; color: #fff; cursor: pointer;">
-            Close Window
-        </button>
-    </body>
-    </html>
-    """)
+    logger.info(f"Token set via manual entry, length: {len(token)}")
+    return {
+        "success": True,
+        "auth_method": "manual",
+        "message": "Token set successfully",
+    }
 
 
 @router.get("/datahub/auth-status")
 async def datahub_auth_status() -> Dict[str, Any]:
     """Check if user is authenticated with DataHub."""
-    is_authenticated = 'current' in _datahub_tokens and bool(_datahub_tokens['current'])
-    return {
-        "authenticated": is_authenticated
-    }
+    token = _datahub_tokens.get('current')
+    is_authenticated = bool(token)
+
+    result: Dict[str, Any] = {"authenticated": is_authenticated}
+
+    if is_authenticated:
+        auth_method = _datahub_tokens.get('auth_method', 'unknown')
+        result["auth_method"] = auth_method
+
+    return result
 
 
 @router.post("/datahub/logout")
 async def datahub_logout() -> Dict[str, Any]:
     """Clear DataHub authentication."""
-    if 'current' in _datahub_tokens:
-        del _datahub_tokens['current']
+    _datahub_tokens.clear()
     reset_datahub_client()
     return {"success": True, "message": "Logged out from DataHub"}
 
@@ -351,7 +294,7 @@ async def test_datahub_connection(request: TestConnectionRequest) -> Dict[str, A
             if get_datahub_token():
                 error_msg = "Authentication token may have expired. Please login again."
             else:
-                error_msg = "DataHub requires authentication. Click 'Login with SSO' to authenticate."
+                error_msg = "DataHub requires authentication. Open DataHub to login via SSO, then paste the Bearer token."
 
         return {
             "connected": False,

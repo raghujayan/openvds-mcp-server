@@ -1,7 +1,7 @@
 {
   "datahub": {
     "url": "https://datahub-qa-uat-1-1-31.azure.bluware.com",
-    "default_provider_id": null
+    "default_provider_id": "e86bf49e9d18782eadb1fcf9986270dc"
   },
   "scaleout": {
     "url": "https://aws-tanmoy-hackathon.cloud.bluware.com",

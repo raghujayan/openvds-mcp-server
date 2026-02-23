@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogIn, LogOut } from 'lucide-react';
+import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogOut, Key, ExternalLink } from 'lucide-react';
 
 // API base URL
 const API_BASE = 'http://localhost:8000';
@@ -50,6 +50,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authMethod, setAuthMethod] = useState<string>('');
+  const [manualToken, setManualToken] = useState('');
+  const [showInstructions, setShowInstructions] = useState(false);
 
   // ScaleOut state
   const [scaleoutUrl, setScaleoutUrl] = useState('');
@@ -66,46 +69,17 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   }, [isOpen]);
 
-  // Listen for SSO callback messages
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'datahub-auth-success') {
-        setIsAuthenticated(true);
-        setSuccess('Successfully logged in to DataHub!');
-        loadDataProviders();
-      } else if (event.data?.type === 'datahub-auth-error') {
-        setError(`Authentication failed: ${event.data.error}`);
-      }
-    };
-
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, []);
-
   const checkAuthStatus = async () => {
     try {
       const response = await fetch(`${API_BASE}/api/settings/datahub/auth-status`);
       if (response.ok) {
         const data = await response.json();
         setIsAuthenticated(data.authenticated);
+        setAuthMethod(data.auth_method || '');
       }
     } catch (e) {
       // Ignore errors
     }
-  };
-
-  const handleSSOLogin = () => {
-    // Open SSO login in a popup
-    const width = 600;
-    const height = 700;
-    const left = window.screenX + (window.outerWidth - width) / 2;
-    const top = window.screenY + (window.outerHeight - height) / 2;
-
-    window.open(
-      `${API_BASE}/api/settings/datahub/login`,
-      'DataHub SSO Login',
-      `width=${width},height=${height},left=${left},top=${top}`
-    );
   };
 
   const handleLogout = async () => {
@@ -113,11 +87,52 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     try {
       await fetch(`${API_BASE}/api/settings/datahub/logout`, { method: 'POST' });
       setIsAuthenticated(false);
+      setAuthMethod('');
       setDatahubProviders([]);
       setConnectionStatus('unknown');
+      setManualToken('');
+      setShowInstructions(false);
       setSuccess('Logged out from DataHub');
     } catch (e) {
       setError('Failed to logout');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleOpenDataHub = () => {
+    // Open DataHub in a new tab for the user to login via SSO
+    const store = settings?.datahub?.url || 'https://datahub-qa-uat-1-1-31.azure.bluware.com';
+    window.open(store, '_blank', 'noopener,noreferrer');
+    setShowInstructions(true);
+  };
+
+  const handleManualToken = async () => {
+    if (!manualToken.trim()) {
+      setError('Please paste a token');
+      return;
+    }
+    setAuthLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/datahub/cli-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: manualToken.trim() })
+      });
+      const data = await response.json();
+      if (data.success) {
+        setIsAuthenticated(true);
+        setAuthMethod('manual');
+        setManualToken('');
+        setShowInstructions(false);
+        setSuccess('Token set successfully');
+        loadDataProviders();
+      } else {
+        setError(data.error || 'Failed to set token');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to set token');
     } finally {
       setAuthLoading(false);
     }
@@ -379,56 +394,151 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                   {/* Authentication Status */}
                   <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
                     padding: '12px 16px',
                     backgroundColor: isAuthenticated ? 'rgba(34, 197, 94, 0.1)' : 'rgba(59, 130, 246, 0.1)',
                     border: `1px solid ${isAuthenticated ? 'rgba(34, 197, 94, 0.3)' : 'rgba(59, 130, 246, 0.3)'}`,
                     borderRadius: '8px'
                   }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      {isAuthenticated ? (
-                        <>
-                          <Check size={18} color="#22c55e" />
-                          <span style={{ color: '#22c55e', fontSize: '14px', fontWeight: 500 }}>
-                            Authenticated with DataHub
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertCircle size={18} color="#3b82f6" />
-                          <span style={{ color: '#93c5fd', fontSize: '14px' }}>
-                            Login required for DataHub access
-                          </span>
-                        </>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        {isAuthenticated ? (
+                          <>
+                            <Check size={18} color="#22c55e" />
+                            <div>
+                              <span style={{ color: '#22c55e', fontSize: '14px', fontWeight: 500 }}>
+                                Authenticated
+                              </span>
+                              {authMethod && (
+                                <span style={{ color: '#9ca3af', fontSize: '12px', marginLeft: '8px' }}>
+                                  via {authMethod === 'manual' ? 'Bearer token' : authMethod}
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <AlertCircle size={18} color="#3b82f6" />
+                            <span style={{ color: '#93c5fd', fontSize: '14px' }}>
+                              Login required for DataHub access
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {isAuthenticated && (
+                        <button
+                          onClick={handleLogout}
+                          disabled={authLoading}
+                          style={{
+                            padding: '6px 12px',
+                            backgroundColor: '#4b5563',
+                            border: 'none',
+                            borderRadius: '6px',
+                            color: '#fff',
+                            fontSize: '12px',
+                            cursor: authLoading ? 'not-allowed' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          {authLoading ? <Loader2 size={12} className="animate-spin" /> : <LogOut size={12} />}
+                          Logout
+                        </button>
                       )}
                     </div>
-                    <button
-                      onClick={isAuthenticated ? handleLogout : handleSSOLogin}
-                      disabled={authLoading}
-                      style={{
-                        padding: '8px 16px',
-                        backgroundColor: isAuthenticated ? '#4b5563' : '#1976d2',
-                        border: 'none',
-                        borderRadius: '6px',
-                        color: '#fff',
-                        fontSize: '13px',
-                        cursor: authLoading ? 'not-allowed' : 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px'
-                      }}
-                    >
-                      {authLoading ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : isAuthenticated ? (
-                        <LogOut size={14} />
-                      ) : (
-                        <LogIn size={14} />
-                      )}
-                      {isAuthenticated ? 'Logout' : 'Login with SSO'}
-                    </button>
+
+                    {/* Auth method (when not authenticated) */}
+                    {!isAuthenticated && (
+                      <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {/* Step 1: Open DataHub */}
+                        <button
+                          onClick={handleOpenDataHub}
+                          style={{
+                            padding: '10px 16px',
+                            backgroundColor: '#1976d2',
+                            border: 'none',
+                            borderRadius: '6px',
+                            color: '#fff',
+                            fontSize: '13px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            width: '100%',
+                            justifyContent: 'center'
+                          }}
+                        >
+                          <ExternalLink size={14} />
+                          Open DataHub (login via SSO)
+                        </button>
+
+                        {/* Instructions (shown after clicking Open DataHub) */}
+                        {showInstructions && (
+                          <div style={{
+                            padding: '12px',
+                            backgroundColor: '#374151',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            color: '#9ca3af',
+                            lineHeight: '1.6'
+                          }}>
+                            <p style={{ margin: '0 0 6px 0', color: '#d1d5db', fontWeight: 500, fontSize: '13px' }}>
+                              After logging in to DataHub:
+                            </p>
+                            <ol style={{ margin: 0, paddingLeft: '16px' }}>
+                              <li>Open DevTools (F12) &gt; Network tab</li>
+                              <li>Refresh the DataHub page</li>
+                              <li>Click any API request (e.g. <code style={{ color: '#93c5fd' }}>data-providers</code>)</li>
+                              <li>Copy the <code style={{ color: '#93c5fd' }}>Authorization</code> header value (after "Bearer ")</li>
+                              <li>Paste it below</li>
+                            </ol>
+                          </div>
+                        )}
+
+                        {/* Token input (always visible) */}
+                        <div>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#9ca3af', fontSize: '12px', marginBottom: '6px' }}>
+                            <Key size={12} />
+                            Bearer Token
+                          </label>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <input
+                              type="password"
+                              value={manualToken}
+                              onChange={(e) => setManualToken(e.target.value)}
+                              placeholder="Paste Bearer token here..."
+                              style={{
+                                flex: 1,
+                                padding: '8px 10px',
+                                backgroundColor: '#3a4149',
+                                border: '1px solid rgba(255, 255, 255, 0.2)',
+                                borderRadius: '6px',
+                                color: '#f4f4f4',
+                                fontSize: '13px',
+                                outline: 'none'
+                              }}
+                              onKeyDown={(e) => e.key === 'Enter' && handleManualToken()}
+                            />
+                            <button
+                              onClick={handleManualToken}
+                              disabled={authLoading || !manualToken.trim()}
+                              style={{
+                                padding: '8px 14px',
+                                backgroundColor: manualToken.trim() ? '#1976d2' : '#4b5563',
+                                border: 'none',
+                                borderRadius: '6px',
+                                color: '#fff',
+                                fontSize: '13px',
+                                cursor: !manualToken.trim() || authLoading ? 'not-allowed' : 'pointer'
+                              }}
+                            >
+                              {authLoading ? <Loader2 size={14} className="animate-spin" /> : 'Set'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* DataHub URL */}

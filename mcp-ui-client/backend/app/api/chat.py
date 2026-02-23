@@ -29,6 +29,10 @@ from .scaleout_tools import (
     SuggestWorkflowRequest, CreateWorkflowRequest, AddPluginRequest,
     ConfigureVDSInputRequest
 )
+from .datahub_tools import (
+    get_datahub_tool_definitions,
+    execute_datahub_tool,
+)
 
 logger = logging.getLogger("chat-api")
 from ..models.chat import (
@@ -108,6 +112,10 @@ async def get_mcp_tools() -> List[Dict[str, Any]]:
     # Add ScaleOut tools
     scaleout_tools = get_scaleout_tool_definitions()
     anthropic_tools.extend(scaleout_tools)
+
+    # Add DataHub tools
+    datahub_tools = get_datahub_tool_definitions()
+    anthropic_tools.extend(datahub_tools)
 
     return anthropic_tools
 
@@ -293,6 +301,24 @@ SCALEOUT TIPS:
 - Templates are available for: fault_detection, amplitude_analysis, spectral_decomposition, structural_enhancement, curvature_analysis
 - The ScaleOut panel in the UI shows the full workflow builder
 
+=== DATAHUB DATA CATALOG ===
+
+DataHub is a data catalog and storage management service. Use DataHub tools when users want to:
+- Browse available cloud storage locations and data providers
+- Find VDS datasets in cloud storage
+- Search for specific datasets by name, type, or format
+- Get credentials for direct cloud storage access
+- Request data conversion (e.g., SEG-Y to VDS)
+- Upload local VDS data to cloud storage
+
+DATAHUB WORKFLOW:
+1. Use datahub_list_providers to see available storage locations
+2. Use datahub_browse_data to navigate folder structure in a provider
+3. Use datahub_list_vds to find VDS datasets (can be used as ScaleOut inputs)
+4. Use datahub_search_data for filtered searches (by type, format, name)
+5. Use datahub_get_credentials when direct cloud access is needed
+6. Use datahub_upload_vds to upload local VDS to cloud storage
+
 Always provide context about what you're doing and explain the seismic data you show."""
 
         if request.stream:
@@ -463,6 +489,10 @@ Always provide context about what you're doing and explain the seismic data you 
                                         logger.info(f"[BEFORE] About to call ScaleOut tool: {tool_name}")
                                         result = await execute_scaleout_tool(tool_name, tool_input)
                                         logger.info(f"[AFTER] ScaleOut tool {tool_name} returned result")
+                                    elif tool_name.startswith("datahub_"):
+                                        logger.info(f"[BEFORE] About to call DataHub tool: {tool_name}")
+                                        result = await execute_datahub_tool(tool_name, tool_input)
+                                        logger.info(f"[AFTER] DataHub tool {tool_name} returned result")
                                     else:
                                         # Call MCP tool
                                         logger.info(f"[BEFORE] About to call MCP tool: {tool_name}")

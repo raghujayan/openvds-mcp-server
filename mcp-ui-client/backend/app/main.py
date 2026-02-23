@@ -23,6 +23,7 @@ from .mcp_client import get_mcp_client, shutdown_mcp_client
 from .api import chat, surveys
 from .api import slices
 from .api import scaleout_tools
+from .api import datahub_tools
 from .api import settings
 from .settings_store import get_settings_store
 
@@ -84,6 +85,7 @@ app.include_router(chat.router)
 app.include_router(slices.router)
 app.include_router(surveys.router)
 app.include_router(scaleout_tools.router)
+app.include_router(datahub_tools.router)
 app.include_router(settings.router)
 
 
@@ -373,7 +375,7 @@ class VDSProfileSwitchRequest(BaseModel):
 
 
 # Global variable to track current VDS profile
-# Initialize from vds-profiles.json default, fallback to corporate-store (FATSO)
+# Initialize from vds-profiles.json default, fallback to seismic-archive (FATSO)
 _current_vds_profile = None
 _current_vds_path = None
 
@@ -398,9 +400,9 @@ def _load_default_profile():
                     logger.info(f"Loaded default VDS profile from config: {profile['name']} ({profile['id']})")
                     return
             
-            # Fallback: use corporate-store (FATSO) if no default set
+            # Fallback: use seismic-archive (FATSO) if no default set
             for profile in config.get("profiles", []):
-                if profile["id"] == "corporate-store":
+                if profile["id"] == "seismic-archive":
                     _current_vds_profile = profile["id"]
                     _current_vds_path = profile["path"]
                     logger.info(f"Using fallback default VDS profile: {profile['name']} ({profile['id']})")
@@ -410,9 +412,9 @@ def _load_default_profile():
 
 # Fallback if JSON loading fails
 if _current_vds_profile is None:
-    _current_vds_profile = "corporate-store"  # FATSO
+    _current_vds_profile = "seismic-archive"  # FATSO
     _current_vds_path = "/Volumes/FATSO/VDS"
-    logger.info(f"Using hardcoded default VDS profile: corporate-store (FATSO)")
+    logger.info(f"Using hardcoded default VDS profile: seismic-archive (FATSO)")
 
 # Load default on module import
 _load_default_profile()
@@ -510,7 +512,7 @@ async def get_current_vds_profile():
 
 # Map profile IDs to VDS source names (used in docker container mount paths)
 PROFILE_TO_VDS_SOURCE = {
-    "corporate-store": "fatso",      # /mnt/fatso in container
+    "seismic-archive": "fatso",      # /mnt/fatso in container
     "interpretation-group": "hue",   # /mnt/hue in container
 }
 
@@ -582,7 +584,7 @@ async def switch_vds_profile(request: VDSProfileSwitchRequest):
         _current_vds_path = new_path
 
         # Determine VDS source name for container mount
-        # Maps: corporate-store -> fatso, interpretation-group -> hue
+        # Maps: seismic-archive -> fatso, interpretation-group -> hue
         vds_source = PROFILE_TO_VDS_SOURCE.get(request.profile_id, "fatso")
         logger.info(f"  VDS source: {vds_source} (mount: /mnt/{vds_source})")
 

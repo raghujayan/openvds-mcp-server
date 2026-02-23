@@ -1,8 +1,8 @@
 {
   "profiles": [
     {
-      "id": "corporate-store",
-      "name": "Corporate Store",
+      "id": "seismic-archive",
+      "name": "Seismic Archive",
       "description": "Fast local SSD (FATSO)",
       "path": "/Volumes/FATSO/VDS",
       "type": "local",
