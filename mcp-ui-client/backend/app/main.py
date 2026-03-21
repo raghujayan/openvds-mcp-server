@@ -1141,9 +1141,280 @@ async def scaleout_proxy(request: Request, path: str = ""):
                     else:
                         base_href = "/scaleout/"
 
+                    # Inject dark theme: CSS for elements + JS MutationObserver for JSS classes
+                    dark_theme_css = '''
+    <style id="geoagent-dark-theme">
+    /* ============================================
+       GeoAgent Dark Theme Override for ScaleOut UI
+       Uses element selectors + role/aria attributes
+       since JSS generates minified class names (jss1, jss2...)
+       ============================================ */
+
+    /* Root */
+    html, body {
+        background-color: #2c323a !important;
+        color: #cedfe7 !important;
+    }
+
+    /* All divs - aggressive override */
+    div {
+        color: #cedfe7;
+    }
+
+    /* Tables - pure element selectors */
+    table {
+        background-color: #3a4149 !important;
+        color: #cedfe7 !important;
+    }
+    thead {
+        background-color: #333a42 !important;
+    }
+    th {
+        background-color: #333a42 !important;
+        color: #9ca3af !important;
+        border-bottom-color: rgba(255,255,255,0.15) !important;
+    }
+    tbody tr {
+        background-color: #3a4149 !important;
+        border-bottom: 1px solid rgba(255,255,255,0.06) !important;
+    }
+    tbody tr:nth-child(even) {
+        background-color: #353c44 !important;
+    }
+    tbody tr:hover {
+        background-color: #434b55 !important;
+    }
+    td {
+        color: #cedfe7 !important;
+        border-bottom-color: rgba(255,255,255,0.06) !important;
+    }
+
+    /* Tabs via role attributes */
+    [role="tablist"] {
+        background-color: #2c323a !important;
+        border-bottom: 1px solid rgba(255,255,255,0.1) !important;
+    }
+    [role="tab"] {
+        color: #9ca3af !important;
+    }
+    [role="tab"][aria-selected="true"] {
+        color: #1976d2 !important;
+    }
+    [role="tabpanel"] {
+        background-color: #2c323a !important;
+    }
+
+    /* Buttons */
+    button {
+        color: #cedfe7 !important;
+    }
+    button:hover {
+        background-color: rgba(255,255,255,0.08) !important;
+    }
+
+    /* Inputs */
+    input, textarea, select {
+        background-color: #333a42 !important;
+        color: #cedfe7 !important;
+        border-color: rgba(255,255,255,0.2) !important;
+        caret-color: #cedfe7 !important;
+    }
+    input::placeholder, textarea::placeholder {
+        color: #6b7280 !important;
+        opacity: 1 !important;
+    }
+    fieldset {
+        border-color: rgba(255,255,255,0.2) !important;
+    }
+    label {
+        color: #9ca3af !important;
+    }
+
+    /* Links */
+    a { color: #5b9bd5 !important; }
+    a:hover { color: #7cb3e0 !important; }
+
+    /* SVG icons */
+    svg { color: #9ca3af !important; }
+    button:hover svg { color: #cedfe7 !important; }
+
+    /* Headings and text */
+    h1, h2, h3, h4, h5, h6 { color: #cedfe7 !important; }
+    p, span, li { color: #cedfe7; }
+
+    /* Horizontal rules / dividers */
+    hr {
+        border-color: rgba(255,255,255,0.1) !important;
+        background-color: rgba(255,255,255,0.1) !important;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #2c323a; }
+    ::-webkit-scrollbar-thumb { background: #4a5259; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #5a6269; }
+
+    /* Selection */
+    ::selection { background-color: #1976d2; color: #fff; }
+
+    /* Dialogs (MUI portals to body) */
+    [role="dialog"], [role="presentation"] {
+        color: #cedfe7 !important;
+    }
+
+    /* Menu lists */
+    [role="menu"], [role="listbox"] {
+        background-color: #3a4149 !important;
+        color: #cedfe7 !important;
+    }
+    [role="menuitem"], [role="option"] {
+        color: #cedfe7 !important;
+    }
+    [role="menuitem"]:hover, [role="option"]:hover {
+        background-color: #434b55 !important;
+    }
+
+    /* Ensure canvas/webgl not affected */
+    canvas { background-color: transparent !important; }
+    </style>
+
+    <script>
+    // GeoAgent Dark Theme - JS-based override for JSS/CSS-in-JS
+    // MUI with JSS generates classes like jss1, jss2... so we use
+    // computed style detection + MutationObserver to catch everything
+    (function() {
+        var BG     = '#2c323a';
+        var SURF   = '#3a4149';
+        var SURF2  = '#353c44';
+        var HOVER  = '#434b55';
+        var TEXT   = '#cedfe7';
+        var TEXT2  = '#9ca3af';
+        var ACCENT = '#1976d2';
+        var BORDER = 'rgba(255,255,255,0.1)';
+
+        // Light color detection - is this a "light" background?
+        function isLight(color) {
+            if (!color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') return false;
+            var m = color.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/);
+            if (!m) return false;
+            var lum = (0.299 * parseInt(m[1]) + 0.587 * parseInt(m[2]) + 0.114 * parseInt(m[3]));
+            return lum > 140;
+        }
+
+        function isDark(color) {
+            if (!color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)') return false;
+            var m = color.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/);
+            if (!m) return false;
+            var lum = (0.299 * parseInt(m[1]) + 0.587 * parseInt(m[2]) + 0.114 * parseInt(m[3]));
+            return lum < 60;
+        }
+
+        // Check if color is reddish (for tab indicator)
+        function isReddish(color) {
+            if (!color) return false;
+            var m = color.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/);
+            if (!m) return false;
+            var r = parseInt(m[1]), g = parseInt(m[2]), b = parseInt(m[3]);
+            return r > 150 && g < 80 && b < 80;
+        }
+
+        function applyDarkTheme() {
+            var all = document.querySelectorAll('*');
+            for (var i = 0; i < all.length; i++) {
+                var el = all[i];
+                var tag = el.tagName;
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META'
+                    || tag === 'CANVAS' || tag === 'VIDEO' || tag === 'IFRAME') continue;
+
+                var cs = window.getComputedStyle(el);
+                var bg = cs.backgroundColor;
+                var fg = cs.color;
+
+                // Override light backgrounds
+                if (isLight(bg)) {
+                    // Paper/card-like surfaces
+                    if (tag === 'TABLE' || tag === 'THEAD' || tag === 'TBODY') {
+                        el.style.setProperty('background-color', SURF, 'important');
+                    } else if (tag === 'TR') {
+                        el.style.setProperty('background-color', SURF, 'important');
+                    } else {
+                        // For divs: use BG for large containers, SURF for smaller panels
+                        var rect = el.getBoundingClientRect();
+                        if (rect.width > 400 && rect.height > 400) {
+                            el.style.setProperty('background-color', BG, 'important');
+                        } else {
+                            el.style.setProperty('background-color', SURF, 'important');
+                        }
+                    }
+                }
+
+                // Override dark text on now-dark backgrounds
+                if (isDark(fg) || fg === 'rgb(0, 0, 0)') {
+                    el.style.setProperty('color', TEXT, 'important');
+                }
+
+                // Fix reddish accent colors -> blue
+                if (isReddish(bg)) {
+                    el.style.setProperty('background-color', ACCENT, 'important');
+                }
+
+                // Fix borders
+                var bt = cs.borderTopColor;
+                var bb = cs.borderBottomColor;
+                if (bt && isDark(bt)) {
+                    el.style.setProperty('border-top-color', BORDER, 'important');
+                }
+                if (bb && isDark(bb)) {
+                    el.style.setProperty('border-bottom-color', BORDER, 'important');
+                }
+            }
+        }
+
+        // Run after initial render
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function() {
+                setTimeout(applyDarkTheme, 500);
+                setTimeout(applyDarkTheme, 1500);
+                setTimeout(applyDarkTheme, 3000);
+            });
+        } else {
+            setTimeout(applyDarkTheme, 500);
+            setTimeout(applyDarkTheme, 1500);
+            setTimeout(applyDarkTheme, 3000);
+        }
+
+        // MutationObserver - re-apply when DOM changes (React re-renders)
+        var debounceTimer = null;
+        var observer = new MutationObserver(function() {
+            if (debounceTimer) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(applyDarkTheme, 200);
+        });
+
+        function startObserver() {
+            var target = document.getElementById('root') || document.body;
+            if (target) {
+                observer.observe(target, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class', 'style']
+                });
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function() {
+                setTimeout(startObserver, 600);
+            });
+        } else {
+            setTimeout(startObserver, 600);
+        }
+    })();
+    </script>'''
+
                     # Inject script to intercept window.open and keep navigation in iframe
                     # Using string concatenation to avoid f-string issues with JS curly braces
-                    intercept_script = '''
+                    intercept_script = dark_theme_css + '''
     <base href="''' + base_href + '''">
     <script>
     (function() {

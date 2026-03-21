@@ -55,14 +55,14 @@ export const ScaleOutPanel: React.FC<ScaleOutPanelProps> = ({
     right: 0,
     bottom: 0,
     zIndex: 100,
-    backgroundColor: '#1a1d21'
+    backgroundColor: '#2c323a'
   } : {
     position: 'fixed',
     top: '88px',
     right: 0,
     bottom: 0,
     width: `${panelWidth}%`,
-    backgroundColor: '#1a1d21',
+    backgroundColor: '#2c323a',
     borderLeft: '1px solid rgba(255, 255, 255, 0.1)',
     zIndex: 40,
     display: 'flex',
@@ -178,7 +178,7 @@ export const ScaleOutPanel: React.FC<ScaleOutPanelProps> = ({
               width: '40px',
               height: '40px',
               border: '3px solid #3a4149',
-              borderTopColor: '#6366f1',
+              borderTopColor: '#1976d2',
               borderRadius: '50%',
               animation: 'spin 1s linear infinite',
               margin: '0 auto 16px'
