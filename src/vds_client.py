@@ -30,6 +30,7 @@ try:
     from src.seismic_viz import get_visualizer
     from src.data_integrity import get_integrity_agent
     from src.vds_connection import VDSConnectionResolver, parse_vds_source
+    from src.survey_resolver import SurveyResolver
 except ImportError:
     # Fallback for when running as script (python src/file.py)
     from mount_health import MountHealthChecker, MountHealthStatus
@@ -38,6 +39,7 @@ except ImportError:
     from seismic_viz import get_visualizer
     from data_integrity import get_integrity_agent
     from vds_connection import VDSConnectionResolver, parse_vds_source
+    from survey_resolver import SurveyResolver
 
 logger = logging.getLogger("vds-client")
 
@@ -56,6 +58,7 @@ class VDSClient:
         self.vds_handles: Dict[str, Any] = {}  # Cache of open VDS handles
         self.demo_mode = False
         self.connection_resolver: Optional[VDSConnectionResolver] = None
+        self.survey_resolver = SurveyResolver()
 
         # Path configuration for translating ES paths to host paths
         # ACTIVE_VDS_SOURCE selects which mount to use: "fatso" or "hue"
@@ -654,8 +657,7 @@ class VDSClient:
         logger.info(f"_get_vds_handle called with survey_id: '{survey_id}'")
 
         # Strategy 0: Cloud/SDMS URLs — resolve via connection resolver
-        if survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
-           survey_id.startswith("azure://") or survey_id.startswith("azureSAS://"):
+        if self.survey_resolver.is_cloud(survey_id):
             if survey_id in self.vds_handles:
                 return self.vds_handles[survey_id]
             logger.info(f"  Cloud/SDMS URL detected, using _open_vds")
@@ -1000,15 +1002,14 @@ class VDSClient:
         Uses Elasticsearch if available for rich metadata,
         otherwise uses cached survey data
         """
-        # Cloud/SDMS URLs — get metadata directly from VDS handle, not ES
-        is_cloud = survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
-                   survey_id.startswith("azure://") or survey_id.startswith("azureSAS://")
-        if is_cloud:
+        # Use SurveyResolver for clean classification — no fuzzy matching
+        source_type = self.survey_resolver.classify(survey_id)
+
+        if source_type == "cloud":
             return await self._get_cloud_survey_metadata(survey_id)
 
-        # Skip ES if survey_id looks like a file path (contains slashes)
-        # ES query parser fails on file paths like /vds-data/folder/file.vds
-        looks_like_file_path = "/" in survey_id or "\\" in survey_id
+        # Local paths skip ES (ES query parser fails on file paths)
+        looks_like_file_path = source_type == "local_path"
 
         # Try Elasticsearch first for detailed metadata (only if not a file path)
         if self.use_elasticsearch and self.es_client and not looks_like_file_path:

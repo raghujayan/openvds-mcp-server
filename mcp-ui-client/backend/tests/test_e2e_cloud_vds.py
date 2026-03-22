@@ -45,10 +45,11 @@ class TestCloudVDSExtraction:
             bounds_resp = await client.get(f"{API}/api/slices/bounds/{sd_url}")
             if bounds_resp.status_code == 200:
                 bounds = bounds_resp.json()
-                inline_min = bounds.get("inline_range", [0, 0])[0]
+                inline_min = bounds.get("inline_min", 2000)
+                inline_max = bounds.get("inline_max", 2299)
+                inline_mid = (inline_min + inline_max) // 2
             else:
-                # Fall back to a reasonable inline for converter datasets
-                inline_min = 2000
+                inline_mid = 2100
 
             # Extract inline via MCP server using sd:// URL
             # Full flow: backend → MCP call_tool → _get_vds_handle → _open_vds
@@ -56,7 +57,7 @@ class TestCloudVDSExtraction:
             resp = await client.post(f"{API}/api/slices/extract", json={
                 "survey_id": sd_url,
                 "slice_type": "inline",
-                "value": inline_min,
+                "value": inline_mid,
             })
 
             # Should return image data, not an error
@@ -92,7 +93,7 @@ class TestCloudVDSExtraction:
 
             # Try to get survey metadata via the sd:// URL
             sd_url = datasets[0]["sd_url"]
-            resp = await client.post(f"{API}/api/slices/bounds/{sd_url}")
+            resp = await client.get(f"{API}/api/slices/bounds/{sd_url}")
 
             # Should return bounds/metadata or at minimum not crash
             assert resp.status_code in (200, 404), \
