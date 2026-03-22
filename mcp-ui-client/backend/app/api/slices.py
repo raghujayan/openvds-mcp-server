@@ -346,7 +346,7 @@ async def extract_slice(request: SliceRequest):
         )
 
 
-@router.get("/bounds/{survey_id}", response_model=SurveyBoundsResponse)
+@router.get("/bounds/{survey_id:path}", response_model=SurveyBoundsResponse)
 async def get_survey_bounds(survey_id: str):
     """
     Get the bounds of a survey for slider configuration.
