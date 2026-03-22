@@ -29,6 +29,7 @@ try:
     from src.query_cache import get_cache
     from src.seismic_viz import get_visualizer
     from src.data_integrity import get_integrity_agent
+    from src.vds_connection import VDSConnectionResolver, parse_vds_source
 except ImportError:
     # Fallback for when running as script (python src/file.py)
     from mount_health import MountHealthChecker, MountHealthStatus
@@ -36,6 +37,7 @@ except ImportError:
     from query_cache import get_cache
     from seismic_viz import get_visualizer
     from data_integrity import get_integrity_agent
+    from vds_connection import VDSConnectionResolver, parse_vds_source
 
 logger = logging.getLogger("vds-client")
 
@@ -53,6 +55,7 @@ class VDSClient:
         self.available_surveys: List[Dict[str, Any]] = []
         self.vds_handles: Dict[str, Any] = {}  # Cache of open VDS handles
         self.demo_mode = False
+        self.connection_resolver: Optional[VDSConnectionResolver] = None
 
         # Path configuration for translating ES paths to host paths
         # ACTIVE_VDS_SOURCE selects which mount to use: "fatso" or "hue"
@@ -79,6 +82,36 @@ class VDSClient:
 
         # API response size limits (prevent huge payloads)
         self.max_data_elements = int(os.getenv("MAX_DATA_ELEMENTS", "100000"))  # ~400KB for float32
+
+    def configure_cloud_access(
+        self,
+        osdu_url: str = "",
+        osdu_token: str = "",
+        osdu_client_id: str = "",
+        osdu_client_secret: str = "",
+        osdu_tenant_id: str = "",
+        aws_access_key: str = "",
+        aws_secret_key: str = "",
+        aws_session_token: str = "",
+        aws_region: str = "us-east-1",
+    ) -> None:
+        """Configure credentials for cloud and SDMS VDS access.
+
+        Called by the backend after OSDU authentication to enable
+        sd://, s3://, and azure:// URLs in extraction tools.
+        """
+        self.connection_resolver = VDSConnectionResolver(
+            osdu_url=osdu_url,
+            osdu_token=osdu_token,
+            osdu_client_id=osdu_client_id,
+            osdu_client_secret=osdu_client_secret,
+            osdu_tenant_id=osdu_tenant_id,
+            aws_access_key=aws_access_key,
+            aws_secret_key=aws_secret_key,
+            aws_session_token=aws_session_token,
+            aws_region=aws_region,
+        )
+        logger.info(f"Cloud access configured (OSDU: {'yes' if osdu_url else 'no'}, AWS: {'yes' if aws_access_key else 'no'})")
 
     def _safe_coordinate_to_index(
         self,
@@ -515,11 +548,84 @@ class VDSClient:
                     pass
             return None
     
+    async def _get_cloud_survey_metadata(self, survey_id: str) -> Dict[str, Any]:
+        """Get survey metadata by opening a cloud/SDMS VDS handle directly.
+
+        Used when the survey_id is an sd://, s3://, or azure:// URL
+        that won't exist in the ES cache.
+        """
+        try:
+            vds_handle = self._get_vds_handle(survey_id)
+            if not vds_handle:
+                return {"error": f"Failed to open cloud VDS: {survey_id}"}
+
+            layout = openvds.getLayout(vds_handle)
+            inline_axis = layout.getAxisDescriptor(self.INLINE_DIM)
+            crossline_axis = layout.getAxisDescriptor(self.CROSSLINE_DIM)
+            sample_axis = layout.getAxisDescriptor(self.SAMPLE_DIM)
+
+            return {
+                "id": survey_id,
+                "name": survey_id.split("/")[-1],
+                "file_path": survey_id,
+                "inline_range": [int(inline_axis.getCoordinateMin()), int(inline_axis.getCoordinateMax())],
+                "crossline_range": [int(crossline_axis.getCoordinateMin()), int(crossline_axis.getCoordinateMax())],
+                "sample_range": [int(sample_axis.getCoordinateMin()), int(sample_axis.getCoordinateMax())],
+                "dimensionality": layout.getDimensionality(),
+                "channel_count": layout.getChannelCount(),
+                "source": "cloud",
+            }
+        except Exception as e:
+            logger.error(f"Failed to get cloud survey metadata: {e}", exc_info=True)
+            return {"error": f"Failed to open cloud VDS: {e}"}
+
+    def _open_vds(self, identifier: str) -> Optional[Any]:
+        """Open a VDS from any source: local path, sd://, s3://, azure://.
+
+        Uses VDSConnectionResolver to build the correct openvds.open() params.
+        Falls back to simple openvds.open(path) for local files.
+        """
+        if not HAS_OPENVDS:
+            return None
+
+        source = parse_vds_source(identifier)
+
+        # Local files — direct open
+        if source.source_type == "local":
+            return openvds.open(identifier)
+
+        # Cloud/SDMS — need resolver with credentials
+        if self.connection_resolver is None:
+            logger.error(f"No connection resolver configured for {source.source_type} source: {identifier}")
+            return None
+
+        params = self.connection_resolver.resolve(identifier)
+
+        if params["method"] == "url":
+            return openvds.open(params["url"])
+
+        # Build OpenOptions object
+        opts_class_name = params["options_class"]
+        opts_dict = params["options"]
+        opts_class = getattr(openvds, opts_class_name, None)
+        if opts_class is None:
+            logger.error(f"OpenVDS does not have {opts_class_name}")
+            return None
+
+        opts = opts_class()
+        for key, value in opts_dict.items():
+            if value and hasattr(opts, key):
+                setattr(opts, key, value)
+
+        logger.info(f"Opening VDS via {opts_class_name}: {identifier}")
+        return openvds.open(opts)
+
     def _get_vds_handle(self, survey_id: str) -> Optional[Any]:
         """
         Get or open a VDS handle for the survey
 
         Resolution strategies:
+        0. Cloud/SDMS URLs (sd://, s3://, azure://) → _open_vds with resolver
         1. Check handle cache first (fastest)
         2. Search in-memory survey list (all surveys from ES)
         3. Translate path and open VDS file
@@ -531,6 +637,17 @@ class VDSClient:
         Supports both dict (Elasticsearch) and list (direct scanning) structures
         """
         logger.info(f"_get_vds_handle called with survey_id: '{survey_id}'")
+
+        # Strategy 0: Cloud/SDMS URLs — resolve via connection resolver
+        if survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
+           survey_id.startswith("azure://") or survey_id.startswith("azureSAS://"):
+            if survey_id in self.vds_handles:
+                return self.vds_handles[survey_id]
+            logger.info(f"  Cloud/SDMS URL detected, using _open_vds")
+            vds_handle = self._open_vds(survey_id)
+            if vds_handle:
+                self.vds_handles[survey_id] = vds_handle
+            return vds_handle
         logger.info(f"  available_surveys type: {type(self.available_surveys)}")
         logger.info(f"  available_surveys length: {len(self.available_surveys)}")
 
@@ -608,9 +725,9 @@ class VDSClient:
                 if Path(file_path).exists():
                     logger.info(f"  File exists! Opening directly: {file_path}")
                     try:
-                        vds_handle = openvds.open(file_path)
-                        # Cache it
-                        self.vds_handles[survey_id] = vds_handle
+                        vds_handle = self._open_vds(file_path)
+                        if vds_handle:
+                            self.vds_handles[survey_id] = vds_handle
                         return vds_handle
                     except Exception as e:
                         logger.error(f"  Failed to open file: {e}")
@@ -641,7 +758,7 @@ class VDSClient:
             logger.info(f"  Matched survey: {survey.get('id')}")
             logger.info(f"  Original ES path: {survey['file_path']}")
 
-            vds_handle = openvds.open(file_path)
+            vds_handle = self._open_vds(file_path)
 
             # Cache using the original survey_id (whatever was requested)
             self.vds_handles[survey_id] = vds_handle
@@ -980,17 +1097,24 @@ class VDSClient:
             sample_range: Optional [start, end] sample range
             return_data: If True, include raw data array in response (for validation)
         """
-        survey = await self.get_survey_metadata(survey_id, include_stats=False)
-        
+        # For cloud/SDMS URLs, get metadata directly from the VDS handle
+        is_cloud = survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
+                   survey_id.startswith("azure://") or survey_id.startswith("azureSAS://")
+
+        if is_cloud:
+            survey = await self._get_cloud_survey_metadata(survey_id)
+        else:
+            survey = await self.get_survey_metadata(survey_id, include_stats=False)
+
         if "error" in survey:
             return survey
-        
+
         inline_min, inline_max = survey["inline_range"]
         if not (inline_min <= inline_number <= inline_max):
             return {
                 "error": f"Inline {inline_number} out of range [{inline_min}, {inline_max}]"
             }
-        
+
         # If demo mode, return simulated response
         if self.demo_mode or survey.get("file_path", "").startswith("demo://"):
             sample_start, sample_end = sample_range or survey["sample_range"]
@@ -1011,7 +1135,7 @@ class VDSClient:
                 },
                 "note": "Demo mode - simulated data"
             }
-        
+
         # REAL DATA EXTRACTION using OpenVDS
         try:
             vds_handle = self._get_vds_handle(survey_id)

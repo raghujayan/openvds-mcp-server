@@ -1,0 +1,89 @@
+"""
+End-to-End Tests for Cloud VDS Access — RED PHASE
+
+Tests the full flow: backend → MCP server → OpenVDS → OSDU SDMS.
+These hit real services and require:
+- Backend running on localhost:8000
+- MCP server running inside Docker with OpenVDS
+- OSDU ADME profile configured with valid credentials
+
+Run with: pytest -m e2e
+"""
+
+import pytest
+import httpx
+import time
+
+API = "http://localhost:8000"
+
+
+@pytest.mark.e2e
+class TestCloudVDSExtraction:
+    """End-to-end tests for extracting seismic data from cloud/SDMS VDS."""
+
+    @pytest.mark.asyncio
+    async def test_extract_inline_from_sdms(self):
+        """Extract an inline slice from an SDMS dataset via sd:// URL.
+
+        Full flow: backend → MCP tool → OpenVDS DMSOpenOptions → OSDU SDMS → data
+        """
+        async with httpx.AsyncClient(timeout=120) as client:
+            # Use a known dataset in the OSDU SDMS
+            resp = await client.post(f"{API}/api/tools/osdu/list-datasets", json={
+                "subproject": "converter",
+            })
+            data = resp.json()
+            assert "datasets" in data and len(data["datasets"]) > 0, \
+                "No datasets in converter subproject"
+
+            # Pick first dataset
+            dataset = data["datasets"][0]
+            sd_url = dataset["sd_url"]
+
+            # Extract inline via MCP server using sd:// URL
+            # This goes through: backend → MCP call_tool → vds_client._get_vds_handle
+            # → _open_vds → DMSOpenOptions → openvds.open → requestVolumeSubset
+            resp = await client.post(f"{API}/api/slices/extract", json={
+                "survey_id": sd_url,
+                "slice_type": "inline",
+                "value": 0,  # Will be adjusted by the MCP server
+            })
+
+            # Should return image data or metadata, not an error
+            assert resp.status_code == 200, f"Extract failed: {resp.text[:200]}"
+            result = resp.json()
+            assert "error" not in result or result.get("error") is None, \
+                f"Extract returned error: {result.get('error')}"
+
+    @pytest.mark.asyncio
+    async def test_cloud_access_configured(self):
+        """Verify that MCP server has cloud access configured."""
+        async with httpx.AsyncClient(timeout=30) as client:
+            # The MCP server should have been configured on startup
+            # We can verify by checking the OSDU auth status
+            resp = await client.get(f"{API}/api/settings/osdu/auth-status")
+            data = resp.json()
+            assert data["authenticated"] is True, \
+                "OSDU not authenticated — cloud access won't work"
+
+    @pytest.mark.asyncio
+    async def test_sdms_dataset_metadata_via_sd_url(self):
+        """Get VDS metadata from an SDMS dataset using sd:// URL.
+
+        Tests that openvds.open(DMSOpenOptions) works and getLayout() succeeds.
+        """
+        async with httpx.AsyncClient(timeout=60) as client:
+            # List datasets first
+            resp = await client.post(f"{API}/api/tools/osdu/list-datasets", json={
+                "subproject": "converter",
+            })
+            datasets = resp.json().get("datasets", [])
+            assert len(datasets) > 0
+
+            # Try to get survey metadata via the sd:// URL
+            sd_url = datasets[0]["sd_url"]
+            resp = await client.post(f"{API}/api/slices/bounds/{sd_url}")
+
+            # Should return bounds/metadata or at minimum not crash
+            assert resp.status_code in (200, 404), \
+                f"Unexpected status {resp.status_code}: {resp.text[:200]}"

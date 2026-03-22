@@ -56,6 +56,23 @@ async def lifespan(app: FastAPI):
         if profile and profile.has_credentials:
             from .api.osdu_settings import initialize_osdu_from_profile
             initialize_osdu_from_profile(profile)
+
+            # Configure cloud VDS access on the MCP server
+            try:
+                mcp = await get_mcp_client()
+                from .osdu_auth import get_token_provider
+                provider = get_token_provider()
+                token = await provider.get_token() if provider else ""
+                await mcp.call_tool("configure_cloud_access", {
+                    "osdu_url": profile.url,
+                    "osdu_token": token,
+                    "osdu_client_id": profile.client_id,
+                    "osdu_client_secret": profile.client_secret,
+                    "osdu_tenant_id": profile.tenant_id,
+                })
+                logger.info("MCP server configured for cloud VDS access")
+            except Exception as e:
+                logger.warning(f"Could not configure MCP cloud access (non-fatal): {e}")
         else:
             logger.info("No OSDU profile with credentials found, skipping auto-init")
     except Exception as e:

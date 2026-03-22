@@ -1175,6 +1175,35 @@ The tool combines survey analysis with documentation to provide personalized adv
                         },
                         "required": ["survey_id", "question"]
                     }
+                ),
+                Tool(
+                    name="configure_cloud_access",
+                    description="Configure credentials for cloud VDS access (OSDU SDMS, S3, Azure). Called by the backend on startup.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "osdu_url": {
+                                "type": "string",
+                                "description": "OSDU platform URL"
+                            },
+                            "osdu_token": {
+                                "type": "string",
+                                "description": "OAuth bearer token"
+                            },
+                            "osdu_client_id": {
+                                "type": "string",
+                                "description": "Azure AD client ID"
+                            },
+                            "osdu_client_secret": {
+                                "type": "string",
+                                "description": "Azure AD client secret"
+                            },
+                            "osdu_tenant_id": {
+                                "type": "string",
+                                "description": "Azure AD tenant ID"
+                            }
+                        }
+                    }
                 )
             ]
         
@@ -1182,6 +1211,17 @@ The tool combines survey analysis with documentation to provide personalized adv
         async def call_tool(name: str, arguments: Any) -> list[TextContent | ImageContent]:
             """Execute a VDS data extraction tool"""
             logger.info(f"Calling tool: {name} with args: {arguments}")
+
+            # Handle configure_cloud_access before VDS client check
+            if name == "configure_cloud_access":
+                if not self.vds_client:
+                    return [TextContent(type="text", text=json.dumps({"error": "VDS client not initialized"}))]
+                self.vds_client.configure_cloud_access(**arguments)
+                return [TextContent(type="text", text=json.dumps({
+                    "success": True,
+                    "message": "Cloud access configured",
+                    "osdu_url": arguments.get("osdu_url", ""),
+                }))]
 
             if not self.vds_client:
                 return [TextContent(

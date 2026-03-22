@@ -4,7 +4,8 @@ asyncio_mode = "auto"
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-v --tb=short -m 'not perf'"
+addopts = "-v --tb=short -m 'not perf and not e2e'"
 markers = [
     "perf: performance threshold tests against real OSDU (run with: pytest -m perf)",
+    "e2e: end-to-end tests across backend, MCP server, and cloud (run with: pytest -m e2e)",
 ]
