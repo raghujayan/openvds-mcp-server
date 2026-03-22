@@ -60,8 +60,8 @@ class TestParseVDSSource:
 # =============================================================================
 
 class TestResolverSDMS:
-    def test_builds_dms_params_from_sd_url(self):
-        """Resolver should produce DMSOpenOptions params for sd:// URLs."""
+    def test_builds_connection_string_from_sd_url(self):
+        """Resolver should produce url+connectionString for sd:// URLs."""
         resolver = VDSConnectionResolver(
             osdu_url="https://bluwareadme.energy.azure.com",
             osdu_token="test-bearer-token",
@@ -71,26 +71,27 @@ class TestResolverSDMS:
         )
         params = resolver.resolve("sd://opendes/converter/VolveMorten")
 
-        assert params["method"] == "options"
-        opts = params["options"]
-        assert "sdAuthorityUrl" in opts
-        assert "bluwareadme" in opts["sdAuthorityUrl"]
-        assert opts["sdToken"] == "test-bearer-token"
-        assert opts["datasetPath"] == "sd://opendes/converter/VolveMorten"
-        assert opts["clientId"] == "client-123"
-        assert opts["clientSecret"] == "secret-456"
+        assert params["method"] == "url_conn"
+        assert params["url"] == "sd://opendes/converter/VolveMorten"
+        conn = params["connectionString"]
+        assert "SdAuthorityUrl=" in conn
+        assert "bluwareadme" in conn
+        assert "SdToken=test-bearer-token" in conn
+        # ClientId/AuthTokenUrl intentionally excluded — OpenVDS conflicts with them
+        assert "ClientId" not in conn
 
-    def test_includes_auth_token_url(self):
-        """SDMS params should include authTokenUrl for auto-refresh."""
+    def test_minimal_connection_string(self):
+        """SDMS connection string should only have SdAuthorityUrl, SdApiKey, SdToken."""
         resolver = VDSConnectionResolver(
             osdu_url="https://bluwareadme.energy.azure.com",
             osdu_token="token",
             osdu_tenant_id="242f3933-0d14-45d1-96f9-105765b32e6f",
         )
         params = resolver.resolve("sd://opendes/converter/VolveMorten")
-        opts = params["options"]
-        assert "login.microsoftonline.com" in opts["authTokenUrl"]
-        assert "242f3933" in opts["authTokenUrl"]
+        conn = params["connectionString"]
+        parts = conn.split(";")
+        keys = [p.split("=")[0] for p in parts]
+        assert keys == ["SdAuthorityUrl", "SdApiKey", "SdToken"]
 
 
 # =============================================================================
@@ -142,4 +143,4 @@ class TestResolverTokenRefresh:
         )
         resolver.update_token("new-token")
         params = resolver.resolve("sd://opendes/demo/test")
-        assert params["options"]["sdToken"] == "new-token"
+        assert "SdToken=new-token" in params["connectionString"]

@@ -55,7 +55,7 @@ class TestVDSClientResolver:
         )
         assert client.connection_resolver is not None
         params = client.connection_resolver.resolve("sd://opendes/demo/test")
-        assert params["options"]["sdToken"] == "my-token"
+        assert "SdToken=my-token" in params["connectionString"]
 
 
     def test_configure_cloud_access_updates_token(self):
@@ -71,4 +71,4 @@ class TestVDSClientResolver:
             osdu_token="token-v2",
         )
         params = client.connection_resolver.resolve("sd://opendes/demo/test")
-        assert params["options"]["sdToken"] == "token-v2"
+        assert "SdToken=token-v2" in params["connectionString"]

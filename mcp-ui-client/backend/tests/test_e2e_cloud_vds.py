@@ -40,16 +40,26 @@ class TestCloudVDSExtraction:
             dataset = data["datasets"][0]
             sd_url = dataset["sd_url"]
 
+            # Get valid inline range from the cloud VDS first
+            # This tests: _get_cloud_survey_metadata → openvds.open(DMSOpenOptions) → getLayout
+            bounds_resp = await client.get(f"{API}/api/slices/bounds/{sd_url}")
+            if bounds_resp.status_code == 200:
+                bounds = bounds_resp.json()
+                inline_min = bounds.get("inline_range", [0, 0])[0]
+            else:
+                # Fall back to a reasonable inline for converter datasets
+                inline_min = 2000
+
             # Extract inline via MCP server using sd:// URL
-            # This goes through: backend → MCP call_tool → vds_client._get_vds_handle
-            # → _open_vds → DMSOpenOptions → openvds.open → requestVolumeSubset
+            # Full flow: backend → MCP call_tool → _get_vds_handle → _open_vds
+            # → url+connectionString → openvds.open → requestVolumeSubset → image
             resp = await client.post(f"{API}/api/slices/extract", json={
                 "survey_id": sd_url,
                 "slice_type": "inline",
-                "value": 0,  # Will be adjusted by the MCP server
+                "value": inline_min,
             })
 
-            # Should return image data or metadata, not an error
+            # Should return image data, not an error
             assert resp.status_code == 200, f"Extract failed: {resp.text[:200]}"
             result = resp.json()
             assert "error" not in result or result.get("error") is None, \

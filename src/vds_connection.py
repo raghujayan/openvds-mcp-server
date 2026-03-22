@@ -169,21 +169,15 @@ class VDSConnectionResolver:
                 f"https://login.microsoftonline.com/{self._osdu_tenant_id}/oauth2/token"
             )
 
+        # Only SdAuthorityUrl, SdApiKey, SdToken — do NOT include ClientId/
+        # ClientSecret/AuthTokenUrl as OpenVDS will attempt its own token
+        # acquisition which conflicts with our app-level token management
+        conn = f"SdAuthorityUrl={sdms_base};SdApiKey=geoagent;SdToken={self._osdu_token}"
+
         return {
-            "method": "options",
-            "options_class": "DMSOpenOptions",
-            "options": {
-                "sdAuthorityUrl": sdms_base,
-                "sdApiKey": self._osdu_token,
-                "sdToken": self._osdu_token,
-                "datasetPath": source.path,
-                "clientId": self._osdu_client_id,
-                "clientSecret": self._osdu_client_secret,
-                "authTokenUrl": auth_token_url,
-                "refreshToken": "",
-                "scopes": "",
-                "legalTag": "",
-            },
+            "method": "url_conn",
+            "url": source.path,
+            "connectionString": conn,
         }
 
     def _resolve_aws(self, source: VDSSource) -> Dict[str, Any]:

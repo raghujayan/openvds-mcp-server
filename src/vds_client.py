@@ -604,9 +604,13 @@ class VDSClient:
         if params["method"] == "url":
             return openvds.open(params["url"])
 
-        # Build OpenOptions object
-        opts_class_name = params["options_class"]
-        opts_dict = params["options"]
+        if params["method"] == "url_conn":
+            logger.info(f"Opening VDS via url+connectionString: {identifier}")
+            return openvds.open(params["url"], params["connectionString"])
+
+        # Build OpenOptions object (fallback for AWS/Azure)
+        opts_class_name = params.get("options_class", "")
+        opts_dict = params.get("options", {})
         opts_class = getattr(openvds, opts_class_name, None)
         if opts_class is None:
             logger.error(f"OpenVDS does not have {opts_class_name}")
