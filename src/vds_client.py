@@ -100,18 +100,29 @@ class VDSClient:
         Called by the backend after OSDU authentication to enable
         sd://, s3://, and azure:// URLs in extraction tools.
         """
+        # Create a sync token provider for auto-refresh inside OpenVDS calls
+        token_provider = None
+        if osdu_client_id and osdu_client_secret and osdu_tenant_id:
+            from vds_connection import SyncTokenProvider
+            token_provider = SyncTokenProvider(
+                tenant_id=osdu_tenant_id,
+                client_id=osdu_client_id,
+                client_secret=osdu_client_secret,
+            )
+
         self.connection_resolver = VDSConnectionResolver(
             osdu_url=osdu_url,
             osdu_token=osdu_token,
             osdu_client_id=osdu_client_id,
             osdu_client_secret=osdu_client_secret,
             osdu_tenant_id=osdu_tenant_id,
+            token_provider=token_provider,
             aws_access_key=aws_access_key,
             aws_secret_key=aws_secret_key,
             aws_session_token=aws_session_token,
             aws_region=aws_region,
         )
-        logger.info(f"Cloud access configured (OSDU: {'yes' if osdu_url else 'no'}, AWS: {'yes' if aws_access_key else 'no'})")
+        logger.info(f"Cloud access configured (OSDU: {'yes' if osdu_url else 'no'}, AWS: {'yes' if aws_access_key else 'no'}, auto-refresh: {'yes' if token_provider else 'no'})")
 
     def _safe_coordinate_to_index(
         self,

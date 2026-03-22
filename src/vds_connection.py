@@ -16,8 +16,12 @@ identically regardless of source — only the open() call differs.
 
 import logging
 import re
+import time
+import urllib.request
+import urllib.parse
+import json as json_mod
 from dataclasses import dataclass, field
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Callable
 from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger("vds-connection")
@@ -90,6 +94,42 @@ def parse_vds_source(identifier: str) -> VDSSource:
     return VDSSource(source_type="local", path=identifier)
 
 
+class SyncTokenProvider:
+    """Synchronous token provider using client_credentials grant.
+
+    Caches token and refreshes at 80% of TTL.
+    Used inside OpenVDS which runs synchronous I/O.
+    """
+
+    def __init__(self, tenant_id: str, client_id: str, client_secret: str):
+        self._tenant_id = tenant_id
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._token: str = ""
+        self._expires_at: float = 0.0
+
+    def __call__(self) -> str:
+        """Get a valid token, refreshing if needed."""
+        if not self._token or time.time() >= self._expires_at:
+            self._acquire()
+        return self._token
+
+    def _acquire(self) -> None:
+        url = f"https://login.microsoftonline.com/{self._tenant_id}/oauth2/token"
+        data = urllib.parse.urlencode({
+            "grant_type": "client_credentials",
+            "client_id": self._client_id,
+            "client_secret": self._client_secret,
+            "resource": self._client_id,
+        }).encode()
+        req = urllib.request.Request(url, data=data)
+        resp = urllib.request.urlopen(req)
+        result = json_mod.loads(resp.read())
+        self._token = result["access_token"]
+        self._expires_at = time.time() + (result.get("expires_in", 3600) * 0.8)
+        logger.info("SyncTokenProvider: acquired fresh token")
+
+
 class VDSConnectionResolver:
     """Resolves VDS source identifiers to openvds.open() parameters.
 
@@ -111,6 +151,9 @@ class VDSConnectionResolver:
         osdu_client_id: str = "",
         osdu_client_secret: str = "",
         osdu_tenant_id: str = "",
+        # Token provider callback — called each time to get a fresh token
+        # Signature: () -> str (returns bearer token)
+        token_provider: Optional[Any] = None,
         # AWS credentials
         aws_access_key: str = "",
         aws_secret_key: str = "",
@@ -124,14 +167,24 @@ class VDSConnectionResolver:
         self._osdu_client_id = osdu_client_id
         self._osdu_client_secret = osdu_client_secret
         self._osdu_tenant_id = osdu_tenant_id
+        self._token_provider = token_provider
         self._aws_access_key = aws_access_key
         self._aws_secret_key = aws_secret_key
         self._aws_session_token = aws_session_token
         self._aws_region = aws_region
         self._azure_bearer_token = azure_bearer_token
 
+    def _get_osdu_token(self) -> str:
+        """Get the current OSDU token — from provider if available, else static."""
+        if self._token_provider:
+            try:
+                return self._token_provider()
+            except Exception as e:
+                logger.warning(f"Token provider failed, using static token: {e}")
+        return self._osdu_token
+
     def update_token(self, token: str) -> None:
-        """Update the OAuth token (after refresh)."""
+        """Update the static OAuth token (after refresh)."""
         self._osdu_token = token
 
     def resolve(self, identifier: str) -> Dict[str, Any]:
@@ -172,7 +225,8 @@ class VDSConnectionResolver:
         # Only SdAuthorityUrl, SdApiKey, SdToken — do NOT include ClientId/
         # ClientSecret/AuthTokenUrl as OpenVDS will attempt its own token
         # acquisition which conflicts with our app-level token management
-        conn = f"SdAuthorityUrl={sdms_base};SdApiKey=geoagent;SdToken={self._osdu_token}"
+        token = self._get_osdu_token()
+        conn = f"SdAuthorityUrl={sdms_base};SdApiKey=geoagent;SdToken={token}"
 
         return {
             "method": "url_conn",
