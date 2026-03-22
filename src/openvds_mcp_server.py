@@ -1299,16 +1299,10 @@ The tool combines survey analysis with documentation to provide personalized adv
                         arguments.get("sample_range")
                     )
                 elif name == "get_survey_info":
-                    sid = arguments["survey_id"]
-                    is_cloud = sid.startswith("sd://") or sid.startswith("s3://") or \
-                               sid.startswith("azure://") or sid.startswith("azureSAS://")
-                    if is_cloud:
-                        result = await self.vds_client._get_cloud_survey_metadata(sid)
-                    else:
-                        result = await self.vds_client.get_survey_metadata(
-                            sid,
-                            arguments.get("include_stats", True)
-                        )
+                    result = await self.vds_client.get_survey_metadata(
+                        arguments["survey_id"],
+                        arguments.get("include_stats", True)
+                    )
                     
                     # Check for errors
                     if isinstance(result, dict) and "error" in result:

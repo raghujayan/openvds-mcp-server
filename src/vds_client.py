@@ -1000,6 +1000,12 @@ class VDSClient:
         Uses Elasticsearch if available for rich metadata,
         otherwise uses cached survey data
         """
+        # Cloud/SDMS URLs — get metadata directly from VDS handle, not ES
+        is_cloud = survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
+                   survey_id.startswith("azure://") or survey_id.startswith("azureSAS://")
+        if is_cloud:
+            return await self._get_cloud_survey_metadata(survey_id)
+
         # Skip ES if survey_id looks like a file path (contains slashes)
         # ES query parser fails on file paths like /vds-data/folder/file.vds
         looks_like_file_path = "/" in survey_id or "\\" in survey_id
@@ -1112,14 +1118,7 @@ class VDSClient:
             sample_range: Optional [start, end] sample range
             return_data: If True, include raw data array in response (for validation)
         """
-        # For cloud/SDMS URLs, get metadata directly from the VDS handle
-        is_cloud = survey_id.startswith("sd://") or survey_id.startswith("s3://") or \
-                   survey_id.startswith("azure://") or survey_id.startswith("azureSAS://")
-
-        if is_cloud:
-            survey = await self._get_cloud_survey_metadata(survey_id)
-        else:
-            survey = await self.get_survey_metadata(survey_id, include_stats=False)
+        survey = await self.get_survey_metadata(survey_id, include_stats=False)
 
         if "error" in survey:
             return survey
