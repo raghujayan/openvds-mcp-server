@@ -33,6 +33,15 @@ from .datahub_tools import (
     get_datahub_tool_definitions,
     execute_datahub_tool,
 )
+from .osdu_tools import (
+    get_osdu_tool_definitions,
+    osdu_search_surveys, osdu_search_records, osdu_get_record,
+    osdu_list_subprojects, osdu_list_datasets,
+    osdu_log_activity, osdu_get_lineage, osdu_migrate_sdms,
+    SearchSurveyRequest, SearchRecordsRequest, GetRecordRequest,
+    ListSDMSSubprojectsRequest, ListSDMSDatasetsRequest,
+    LogActivityRequest, GetLineageRequest, MigrateSDMSRequest,
+)
 
 logger = logging.getLogger("chat-api")
 from ..models.chat import (
@@ -117,6 +126,10 @@ async def get_mcp_tools() -> List[Dict[str, Any]]:
     datahub_tools = get_datahub_tool_definitions()
     anthropic_tools.extend(datahub_tools)
 
+    # Add OSDU tools
+    osdu_tools = get_osdu_tool_definitions()
+    anthropic_tools.extend(osdu_tools)
+
     return anthropic_tools
 
 
@@ -175,6 +188,58 @@ async def execute_scaleout_tool(tool_name: str, tool_input: Dict[str, Any]) -> D
 
     except Exception as e:
         logger.error(f"ScaleOut tool error ({tool_name}): {e}", exc_info=True)
+        return {"error": str(e)}
+
+
+async def execute_osdu_tool(tool_name: str, tool_input: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Execute an OSDU tool and return the result.
+
+    Args:
+        tool_name: Name of the OSDU tool (osdu_*)
+        tool_input: Tool input parameters
+
+    Returns:
+        Tool result as a dict
+    """
+    try:
+        if tool_name == "osdu_search_surveys":
+            request = SearchSurveyRequest(**tool_input)
+            return await osdu_search_surveys(request)
+
+        elif tool_name == "osdu_search_records":
+            request = SearchRecordsRequest(**tool_input)
+            return await osdu_search_records(request)
+
+        elif tool_name == "osdu_get_record":
+            request = GetRecordRequest(**tool_input)
+            return await osdu_get_record(request)
+
+        elif tool_name == "osdu_list_subprojects":
+            request = ListSDMSSubprojectsRequest(**tool_input)
+            return await osdu_list_subprojects(request)
+
+        elif tool_name == "osdu_list_datasets":
+            request = ListSDMSDatasetsRequest(**tool_input)
+            return await osdu_list_datasets(request)
+
+        elif tool_name == "osdu_log_activity":
+            request = LogActivityRequest(**tool_input)
+            return await osdu_log_activity(request)
+
+        elif tool_name == "osdu_get_lineage":
+            request = GetLineageRequest(**tool_input)
+            return await osdu_get_lineage(request)
+
+        elif tool_name == "osdu_migrate_sdms":
+            request = MigrateSDMSRequest(**tool_input)
+            return await osdu_migrate_sdms(request)
+
+        else:
+            return {"error": f"Unknown OSDU tool: {tool_name}"}
+
+    except Exception as e:
+        logger.error(f"OSDU tool error ({tool_name}): {e}", exc_info=True)
         return {"error": str(e)}
 
 
@@ -319,7 +384,37 @@ DATAHUB WORKFLOW:
 5. Use datahub_get_credentials when direct cloud access is needed
 6. Use datahub_upload_vds to upload local VDS to cloud storage
 
-Always provide context about what you're doing and explain the seismic data you show."""
+Always provide context about what you're doing and explain the seismic data you show.
+
+=== OSDU PLATFORM INTEGRATION ===
+
+OSDU (Open Subsurface Data Universe) is an industry-standard data platform for subsurface data. Use OSDU tools when users want to:
+- Search for seismic surveys and records in the OSDU data platform
+- Browse seismic datasets registered in the Seismic DDMS (SDMS)
+- Retrieve metadata for OSDU records
+- Track AI operations via Activity lineage logging
+
+OSDU WORKFLOW:
+1. Use osdu_search_surveys to find seismic acquisition surveys by name
+2. Use osdu_search_records to search any OSDU record kind (Wells, Horizons, etc.)
+3. Use osdu_get_record to retrieve full metadata for a specific record
+4. Use osdu_list_subprojects and osdu_list_datasets to browse Seismic DDMS
+5. Use osdu_log_activity to create lineage records for AI operations
+6. Use osdu_get_lineage to query the activity lineage chain
+
+OSDU ERROR HANDLING — CRITICAL:
+- If a tool returns an "error" field, report the EXACT error message to the user. Do NOT gloss over it.
+- Do NOT say "let me try another approach" without explaining what failed and why.
+- Do NOT present empty results as success. If totalCount is 0, say "no results found" clearly.
+- If authentication fails (401), tell the user their token is expired or invalid.
+- If the client is not configured (500), tell the user to configure OSDU in Settings.
+- Be direct and honest. State what worked, what failed, and why.
+
+OSDU TIPS:
+- OSDU records use kinds like "osdu:wks:master-data--SeismicAcquisitionSurvey:1.2.0"
+- Record IDs follow the pattern "{partition}:{type}:{unique-id}"
+- Seismic datasets in SDMS can be accessed via OpenVDS sd:// protocol
+- Activity records enable full lineage tracking of AI-assisted workflows"""
 
         if request.stream:
             # Streaming response with tool calling
@@ -493,6 +588,10 @@ Always provide context about what you're doing and explain the seismic data you 
                                         logger.info(f"[BEFORE] About to call DataHub tool: {tool_name}")
                                         result = await execute_datahub_tool(tool_name, tool_input)
                                         logger.info(f"[AFTER] DataHub tool {tool_name} returned result")
+                                    elif tool_name.startswith("osdu_"):
+                                        logger.info(f"[BEFORE] About to call OSDU tool: {tool_name}")
+                                        result = await execute_osdu_tool(tool_name, tool_input)
+                                        logger.info(f"[AFTER] OSDU tool {tool_name} returned result")
                                     else:
                                         # Call MCP tool
                                         logger.info(f"[BEFORE] About to call MCP tool: {tool_name}")

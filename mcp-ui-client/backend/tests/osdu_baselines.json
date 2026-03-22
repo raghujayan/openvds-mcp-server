@@ -1,0 +1,38 @@
+{
+  "GET /api/settings/osdu": {
+    "median_ms": 0.5551669964916073,
+    "p95_ms": 1.868749997811392
+  },
+  "GET /api/settings/osdu/auth-status": {
+    "median_ms": 0.48987549962475896,
+    "p95_ms": 1.4206670020939782
+  },
+  "POST search-surveys (empty)": {
+    "median_ms": 125.3205414977856,
+    "p95_ms": 1300.398541992763
+  },
+  "POST search-surveys (name filter)": {
+    "median_ms": 3410.2932710011373,
+    "p95_ms": 4495.673458004603
+  },
+  "POST search-records (File.Generic)": {
+    "median_ms": 103.0,
+    "p95_ms": 370.0
+  },
+  "POST list-subprojects": {
+    "median_ms": 103.29464599635685,
+    "p95_ms": 109.9266249948414
+  },
+  "POST list-datasets (converter)": {
+    "median_ms": 710.5574375018477,
+    "p95_ms": 1614.3148330011172
+  },
+  "POST migrate-sdms dry-run (converter)": {
+    "median_ms": 848.3189169928664,
+    "p95_ms": 1719.6209999965504
+  },
+  "POST test-connection": {
+    "median_ms": 97.70625000237487,
+    "p95_ms": 114.38683301093988
+  }
+}

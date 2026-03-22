@@ -26,6 +26,22 @@ interface SettingsState {
     data_provider_id: string | null;
     data_provider_url: string | null;
   };
+  osdu?: {
+    url: string;
+    tenant_id: string;
+    client_id: string;
+    data_partition_id: string;
+    sdms_base_path: string;
+    active_profile: string;
+    profiles: Record<string, {
+      name: string;
+      url: string;
+      tenant_id: string;
+      client_id: string;
+      data_partition_id: string;
+      has_credentials: boolean;
+    }>;
+  };
 }
 
 interface SettingsModalProps {
@@ -34,7 +50,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout'>('datahub');
+  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout' | 'osdu'>('datahub');
   const [settings, setSettings] = useState<SettingsState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -61,11 +77,26 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [scaleoutDataProviderId, setScaleoutDataProviderId] = useState<string>('');
   const [scaleoutDataProviderUrl, setScaleoutDataProviderUrl] = useState<string>('');
 
+  // OSDU state
+  const [osduActiveProfile, setOsduActiveProfile] = useState('adme');
+  const [osduProfiles, setOsduProfiles] = useState<Record<string, any>>({});
+  const [osduUrl, setOsduUrl] = useState('');
+  const [osduTenantId, setOsduTenantId] = useState('');
+  const [osduClientId, setOsduClientId] = useState('');
+  const [osduPartition, setOsduPartition] = useState('opendes');
+  const [osduTestingConnection, setOsduTestingConnection] = useState(false);
+  const [osduConnectionStatus, setOsduConnectionStatus] = useState<'unknown' | 'connected' | 'error'>('unknown');
+  const [osduAuthenticated, setOsduAuthenticated] = useState(false);
+  const [osduAuthMethod, setOsduAuthMethod] = useState<string>('');
+  const [osduManualToken, setOsduManualToken] = useState('');
+  const [osduAuthLoading, setOsduAuthLoading] = useState(false);
+
   // Load settings on mount
   useEffect(() => {
     if (isOpen) {
       loadSettings();
       checkAuthStatus();
+      checkOsduAuthStatus();
     }
   }, [isOpen]);
 
@@ -138,6 +169,82 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   };
 
+  const checkOsduAuthStatus = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/osdu/auth-status`);
+      if (response.ok) {
+        const data = await response.json();
+        setOsduAuthenticated(data.authenticated);
+        setOsduAuthMethod(data.method || '');
+      }
+    } catch (e) {
+      // Ignore errors
+    }
+  };
+
+  const testOsduConnection = async () => {
+    setOsduTestingConnection(true);
+    setOsduConnectionStatus('unknown');
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/osdu/test`, {
+        method: 'POST',
+      });
+      const data = await response.json();
+      if (data.connected) {
+        setOsduConnectionStatus('connected');
+        setSuccess('Connected to OSDU platform');
+      } else {
+        setOsduConnectionStatus('error');
+        setError(data.message || 'OSDU connection failed');
+      }
+    } catch (e) {
+      setOsduConnectionStatus('error');
+      setError(e instanceof Error ? e.message : 'OSDU connection test failed');
+    } finally {
+      setOsduTestingConnection(false);
+    }
+  };
+
+  const handleOsduProfileChange = (profileName: string) => {
+    setOsduActiveProfile(profileName);
+    const profile = osduProfiles[profileName];
+    if (profile) {
+      setOsduUrl(profile.url || '');
+      setOsduTenantId(profile.tenant_id || '');
+      setOsduClientId(profile.client_id || '');
+      setOsduPartition(profile.data_partition_id || 'opendes');
+    }
+  };
+
+  const handleOsduManualToken = async () => {
+    if (!osduManualToken.trim()) {
+      setError('Please paste a token');
+      return;
+    }
+    setOsduAuthLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/osdu/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: osduManualToken.trim() })
+      });
+      const data = await response.json();
+      if (data.success) {
+        setOsduAuthenticated(true);
+        setOsduAuthMethod('ManualTokenProvider');
+        setOsduManualToken('');
+        setSuccess('OSDU token set successfully');
+      } else {
+        setError(data.error || 'Failed to set OSDU token');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to set OSDU token');
+    } finally {
+      setOsduAuthLoading(false);
+    }
+  };
+
   const loadSettings = async () => {
     setLoading(true);
     setError(null);
@@ -154,6 +261,16 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       setScaleoutUsername(data.scaleout.username || '');
       setScaleoutDataProviderId(data.scaleout.data_provider_id || '');
       setScaleoutDataProviderUrl(data.scaleout.data_provider_url || '');
+
+      // Initialize OSDU values from active profile
+      if (data.osdu) {
+        setOsduActiveProfile(data.osdu.active_profile || 'adme');
+        setOsduProfiles(data.osdu.profiles || {});
+        setOsduUrl(data.osdu.url || '');
+        setOsduTenantId(data.osdu.tenant_id || '');
+        setOsduClientId(data.osdu.client_id || '');
+        setOsduPartition(data.osdu.data_partition_id || 'opendes');
+      }
 
       // Load DataHub providers
       if (data.datahub.url) {
@@ -222,6 +339,14 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         updatePayload.datahub = {
           url: datahubUrl,
           default_provider_id: selectedProvider || null
+        };
+      } else if (activeTab === 'osdu') {
+        updatePayload.osdu = {
+          active_profile: osduActiveProfile,
+          url: osduUrl,
+          tenant_id: osduTenantId,
+          client_id: osduClientId,
+          data_partition_id: osduPartition,
         };
       } else {
         updatePayload.scaleout = {
@@ -378,6 +503,28 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           >
             <Zap size={16} />
             ScaleOut
+          </button>
+          <button
+            onClick={() => setActiveTab('osdu')}
+            style={{
+              flex: 1,
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              border: 'none',
+              backgroundColor: activeTab === 'osdu' ? '#2c323a' : 'transparent',
+              color: activeTab === 'osdu' ? '#cedfe7' : '#9ca3af',
+              cursor: 'pointer',
+              borderBottom: activeTab === 'osdu' ? '2px solid #1976d2' : '2px solid transparent',
+              fontSize: '14px',
+              fontWeight: 500,
+              transition: 'all 0.2s'
+            }}
+          >
+            <Database size={16} />
+            OSDU
           </button>
         </div>
 
@@ -666,6 +813,307 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
                       Select the default storage location for VDS datasets used in ScaleOut workflows.
                     </p>
+                  </div>
+                </div>
+              )}
+
+              {/* OSDU Tab */}
+              {activeTab === 'osdu' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                  {/* Profile Selector */}
+                  {Object.keys(osduProfiles).length > 0 && (
+                    <div>
+                      <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                        Connection Profile
+                      </label>
+                      <select
+                        value={osduActiveProfile}
+                        onChange={(e) => handleOsduProfileChange(e.target.value)}
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      >
+                        {Object.entries(osduProfiles).map(([key, profile]) => (
+                          <option key={key} value={key}>
+                            {(profile as any).name || key} {(profile as any).has_credentials ? '(auto-auth)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
+                        {osduProfiles[osduActiveProfile]?.has_credentials
+                          ? 'This profile auto-authenticates using client credentials on startup.'
+                          : 'This profile requires a manual Bearer token.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* OSDU Auth Status */}
+                  <div style={{
+                    padding: '12px 16px',
+                    backgroundColor: osduAuthenticated ? 'rgba(34, 197, 94, 0.1)' : 'rgba(59, 130, 246, 0.1)',
+                    border: `1px solid ${osduAuthenticated ? 'rgba(34, 197, 94, 0.3)' : 'rgba(59, 130, 246, 0.3)'}`,
+                    borderRadius: '8px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      {osduAuthenticated ? (
+                        <>
+                          <Check size={18} color="#22c55e" />
+                          <div>
+                            <span style={{ color: '#22c55e', fontSize: '14px', fontWeight: 500 }}>
+                              Authenticated
+                            </span>
+                            {osduAuthMethod && (
+                              <span style={{ color: '#9ca3af', fontSize: '12px', marginLeft: '8px' }}>
+                                via {osduAuthMethod === 'ManualTokenProvider' ? 'Bearer token' : osduAuthMethod}
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle size={18} color="#3b82f6" />
+                          <span style={{ color: '#93c5fd', fontSize: '14px' }}>
+                            Authenticate to connect to OSDU platform
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Token input */}
+                    {!osduAuthenticated && (
+                      <div style={{ marginTop: '12px' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#9ca3af', fontSize: '12px', marginBottom: '6px' }}>
+                          <Key size={12} />
+                          Bearer Token (from az cli or browser DevTools)
+                        </label>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <input
+                            type="password"
+                            value={osduManualToken}
+                            onChange={(e) => setOsduManualToken(e.target.value)}
+                            placeholder="Paste OSDU Bearer token here..."
+                            style={{
+                              flex: 1,
+                              padding: '8px 10px',
+                              backgroundColor: '#3a4149',
+                              border: '1px solid rgba(255, 255, 255, 0.2)',
+                              borderRadius: '6px',
+                              color: '#f4f4f4',
+                              fontSize: '13px',
+                              outline: 'none'
+                            }}
+                            onKeyDown={(e) => e.key === 'Enter' && handleOsduManualToken()}
+                          />
+                          <button
+                            onClick={handleOsduManualToken}
+                            disabled={osduAuthLoading || !osduManualToken.trim()}
+                            style={{
+                              padding: '8px 14px',
+                              backgroundColor: osduManualToken.trim() ? '#1976d2' : '#4b5563',
+                              border: 'none',
+                              borderRadius: '6px',
+                              color: '#fff',
+                              fontSize: '13px',
+                              cursor: !osduManualToken.trim() || osduAuthLoading ? 'not-allowed' : 'pointer'
+                            }}
+                          >
+                            {osduAuthLoading ? <Loader2 size={14} className="animate-spin" /> : 'Set'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* OSDU Platform URL */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      OSDU Platform URL
+                    </label>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        type="text"
+                        value={osduUrl}
+                        onChange={(e) => setOsduUrl(e.target.value)}
+                        placeholder="https://bluwareadme.energy.azure.com"
+                        style={{
+                          flex: 1,
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                      <button
+                        onClick={testOsduConnection}
+                        disabled={osduTestingConnection || !osduUrl}
+                        style={{
+                          padding: '10px 16px',
+                          backgroundColor: osduTestingConnection ? '#6b7280' : '#1976d2',
+                          border: 'none',
+                          borderRadius: '6px',
+                          color: '#fff',
+                          fontSize: '14px',
+                          cursor: osduTestingConnection ? 'not-allowed' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {osduTestingConnection ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <RefreshCw size={16} />
+                        )}
+                        Test
+                      </button>
+                    </div>
+                    {osduConnectionStatus !== 'unknown' && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          marginTop: '8px',
+                          fontSize: '13px',
+                          color: osduConnectionStatus === 'connected' ? '#22c55e' : '#ef4444'
+                        }}
+                      >
+                        {osduConnectionStatus === 'connected' ? (
+                          <><Check size={14} /> Connected to OSDU</>
+                        ) : (
+                          <><AlertCircle size={14} /> Connection failed</>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Azure AD Credentials */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                        Tenant ID
+                      </label>
+                      <input
+                        type="text"
+                        value={osduTenantId}
+                        onChange={(e) => setOsduTenantId(e.target.value)}
+                        placeholder="Azure AD Tenant ID"
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                        Client ID
+                      </label>
+                      <input
+                        type="text"
+                        value={osduClientId}
+                        onChange={(e) => setOsduClientId(e.target.value)}
+                        placeholder="Azure AD App Client ID"
+                        style={{
+                          width: '100%',
+                          padding: '10px 12px',
+                          backgroundColor: '#3a4149',
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          borderRadius: '6px',
+                          color: '#f4f4f4',
+                          fontSize: '14px',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Data Partition */}
+                  <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
+                      Data Partition ID
+                    </label>
+                    <input
+                      type="text"
+                      value={osduPartition}
+                      onChange={(e) => setOsduPartition(e.target.value)}
+                      placeholder="opendes"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        backgroundColor: '#3a4149',
+                        border: '1px solid rgba(255, 255, 255, 0.2)',
+                        borderRadius: '6px',
+                        color: '#f4f4f4',
+                        fontSize: '14px',
+                        outline: 'none'
+                      }}
+                    />
+                    <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
+                      OSDU data partition (e.g., opendes, osdu). Used for all API calls.
+                    </p>
+                  </div>
+
+                  {/* Cache Management */}
+                  <div style={{
+                    padding: '12px 16px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    borderRadius: '8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}>
+                    <div>
+                      <span style={{ color: '#cedfe7', fontSize: '14px', fontWeight: 500 }}>
+                        API Cache
+                      </span>
+                      <p style={{ color: '#6b7280', fontSize: '12px', margin: '4px 0 0' }}>
+                        Cached OSDU responses (60s TTL). Clear to force fresh data.
+                      </p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        try {
+                          const resp = await fetch(`${API_BASE}/api/settings/osdu/clear-cache`, { method: 'POST' });
+                          if (resp.ok) setSuccess('OSDU cache cleared');
+                        } catch (e) {
+                          setError('Failed to clear cache');
+                        }
+                      }}
+                      style={{
+                        padding: '8px 16px',
+                        backgroundColor: '#4b5563',
+                        border: 'none',
+                        borderRadius: '6px',
+                        color: '#fff',
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      Clear Cache
+                    </button>
                   </div>
                 </div>
               )}

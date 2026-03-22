@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
 
+from .models.osdu import OSDUSettings, OSDUProfile
+
 logger = logging.getLogger("settings-store")
 
 # Settings file location (in backend directory)
@@ -37,6 +39,7 @@ class GeoAgentSettings(BaseModel):
     """Complete GeoAgent settings"""
     datahub: DataHubSettings = DataHubSettings()
     scaleout: ScaleOutSettings = ScaleOutSettings()
+    osdu: OSDUSettings = OSDUSettings()
 
 
 class SettingsStore:
@@ -117,6 +120,22 @@ class SettingsStore:
         """Get ScaleOut data provider URL (base URL for VDS data)"""
         return self._load().scaleout.data_provider_url
 
+    def get_osdu_url(self) -> str:
+        """Get OSDU platform URL."""
+        return self._load().osdu.url
+
+    def get_osdu_partition(self) -> str:
+        """Get OSDU data partition ID."""
+        return self._load().osdu.data_partition_id
+
+    def get_osdu_auth_config(self) -> Dict[str, Any]:
+        """Get OSDU authentication configuration (tenant/client, no secret exposed)."""
+        osdu = self._load().osdu
+        return {
+            "tenant_id": osdu.tenant_id,
+            "client_id": osdu.client_id,
+        }
+
     # =========================================================================
     # Settings Setters
     # =========================================================================
@@ -153,6 +172,30 @@ class SettingsStore:
         settings.scaleout.data_provider_url = provider_url
         self._save()
 
+    def get_osdu_active_profile(self) -> Optional[OSDUProfile]:
+        """Get the active OSDU profile."""
+        return self._load().osdu.get_active_profile()
+
+    def set_osdu_active_profile(self, profile_name: str):
+        """Switch the active OSDU profile."""
+        settings = self._load()
+        if profile_name not in settings.osdu.profiles:
+            raise ValueError(f"Profile '{profile_name}' not found")
+        settings.osdu.active_profile = profile_name
+        self._save()
+
+    def add_osdu_profile(self, profile: OSDUProfile):
+        """Add or update an OSDU profile."""
+        settings = self._load()
+        settings.osdu.profiles[profile.name] = profile
+        self._save()
+
+    def set_osdu_url(self, url: str):
+        """Set OSDU platform URL."""
+        settings = self._load()
+        settings.osdu.url = url
+        self._save()
+
     def update_all(self, settings_dict: Dict[str, Any]):
         """Update all settings from a dictionary"""
         settings = self._load()
@@ -178,6 +221,22 @@ class SettingsStore:
                 settings.scaleout.data_provider_id = so["data_provider_id"]
             if "data_provider_url" in so:
                 settings.scaleout.data_provider_url = so["data_provider_url"]
+
+        # Update OSDU settings
+        if "osdu" in settings_dict:
+            osdu = settings_dict["osdu"]
+            if "url" in osdu:
+                settings.osdu.url = osdu["url"]
+            if "tenant_id" in osdu:
+                settings.osdu.tenant_id = osdu["tenant_id"]
+            if "client_id" in osdu:
+                settings.osdu.client_id = osdu["client_id"]
+            if "client_secret" in osdu:
+                settings.osdu.client_secret = osdu["client_secret"]
+            if "data_partition_id" in osdu:
+                settings.osdu.data_partition_id = osdu["data_partition_id"]
+            if "sdms_base_path" in osdu:
+                settings.osdu.sdms_base_path = osdu["sdms_base_path"]
 
         self._save()
 

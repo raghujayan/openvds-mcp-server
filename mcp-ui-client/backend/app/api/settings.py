@@ -68,6 +68,18 @@ async def get_settings() -> Dict[str, Any]:
         store = get_settings_store()
         settings = store.get_all()
 
+        # Build OSDU profiles without exposing secrets
+        osdu_profiles = {}
+        for name, profile in settings.osdu.profiles.items():
+            osdu_profiles[name] = {
+                "name": profile.name,
+                "url": profile.url,
+                "tenant_id": profile.tenant_id,
+                "client_id": profile.client_id,
+                "data_partition_id": profile.data_partition_id,
+                "has_credentials": profile.has_credentials,
+            }
+
         return {
             "datahub": {
                 "url": settings.datahub.url,
@@ -80,6 +92,15 @@ async def get_settings() -> Dict[str, Any]:
                 "password_set": bool(settings.scaleout.password),
                 "data_provider_id": settings.scaleout.data_provider_id,
                 "data_provider_url": settings.scaleout.data_provider_url
+            },
+            "osdu": {
+                "url": settings.osdu.url,
+                "tenant_id": settings.osdu.tenant_id,
+                "client_id": settings.osdu.client_id,
+                "data_partition_id": settings.osdu.data_partition_id,
+                "sdms_base_path": settings.osdu.sdms_base_path,
+                "active_profile": settings.osdu.active_profile,
+                "profiles": osdu_profiles,
             }
         }
     except Exception as e:

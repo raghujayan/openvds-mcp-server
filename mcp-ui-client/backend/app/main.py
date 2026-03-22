@@ -25,6 +25,7 @@ from .api import slices
 from .api import scaleout_tools
 from .api import datahub_tools
 from .api import settings
+from .api import osdu_tools, osdu_settings
 from .settings_store import get_settings_store
 
 # Configure logging
@@ -46,6 +47,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"MCP client not available (non-fatal): {e}")
         # Don't raise - allow server to start for non-MCP endpoints (e.g., ScaleOut proxy)
+
+    # Auto-initialize OSDU from active profile
+    try:
+        logger.info("Initializing OSDU from active profile...")
+        store = get_settings_store()
+        profile = store.get_osdu_active_profile()
+        if profile and profile.has_credentials:
+            from .api.osdu_settings import initialize_osdu_from_profile
+            initialize_osdu_from_profile(profile)
+        else:
+            logger.info("No OSDU profile with credentials found, skipping auto-init")
+    except Exception as e:
+        logger.warning(f"OSDU auto-init failed (non-fatal): {e}")
 
     # Pre-load validation system to avoid blocking during requests
     try:
@@ -87,6 +101,8 @@ app.include_router(surveys.router)
 app.include_router(scaleout_tools.router)
 app.include_router(datahub_tools.router)
 app.include_router(settings.router)
+app.include_router(osdu_tools.router)
+app.include_router(osdu_settings.router)
 
 
 # ============================================================================
