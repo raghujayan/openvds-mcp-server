@@ -57,11 +57,10 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
       const data = await response.json();
       setProfiles(data.profiles);
 
-      // Find current profile
-      const current = data.profiles.find((p: VDSProfile) => p.id === data.current_profile);
-      if (current) {
-        setCurrentProfile(current);
-      }
+      // Find current profile — prefer saved, fall back to first connected
+      const saved = data.profiles.find((p: VDSProfile) => p.id === data.current_profile);
+      const firstConnected = data.profiles.find((p: VDSProfile) => p.available);
+      setCurrentProfile((saved?.available ? saved : firstConnected) || saved || null);
     } catch (err) {
       console.error('Error loading VDS profiles:', err);
       setError('Failed to load VDS profiles');
