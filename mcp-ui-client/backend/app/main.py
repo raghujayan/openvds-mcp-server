@@ -471,10 +471,31 @@ async def list_vds_profiles():
 
         profiles = config["profiles"]
 
-        # Check actual mount availability for each profile
+        # Check actual availability for each profile
         for profile in profiles:
+            # OSDU profile — check live authentication status
+            if profile.get("type") == "cloud" and profile.get("id") == "osdu":
+                from .osdu_auth import get_token_provider
+                from .osdu_client import get_osdu_client
+                provider = get_token_provider()
+                client = get_osdu_client()
+                if provider and client and not provider.is_expired():
+                    profile["available"] = True
+                    profile["enabled"] = True
+                    profile["setup_required"] = False
+                    profile["unavailable_reason"] = None
+                    # Show profile details from active OSDU profile
+                    store = get_settings_store()
+                    osdu_profile = store.get_osdu_active_profile()
+                    if osdu_profile:
+                        profile["description"] = f"Connected to {osdu_profile.name.upper()}"
+                        profile["path"] = osdu_profile.url
+                else:
+                    profile["available"] = False
+                    profile["unavailable_reason"] = "Setup required"
+                continue
+
             if profile.get("enabled") is False:
-                # Already disabled (e.g., OSDU not set up)
                 profile["available"] = False
                 profile["unavailable_reason"] = "Setup required"
                 continue
