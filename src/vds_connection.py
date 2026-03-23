@@ -126,8 +126,9 @@ class SyncTokenProvider:
         resp = urllib.request.urlopen(req)
         result = json_mod.loads(resp.read())
         self._token = result["access_token"]
-        self._expires_at = time.time() + (result.get("expires_in", 3600) * 0.8)
-        logger.info("SyncTokenProvider: acquired fresh token")
+        expires_in = int(result.get("expires_in", 3600))  # Azure AD returns string
+        self._expires_at = time.time() + (expires_in * 0.8)
+        logger.info(f"SyncTokenProvider: acquired fresh token (expires in {expires_in}s)")
 
 
 class VDSConnectionResolver:

@@ -1,6 +1,80 @@
 - Always remmeber MCP server code is baked into the Docker image, not mounted. We
   need to rebuild the Docker image to pick up the changes.
 
+## VERITY Framework (Patent: Verity_patent.docx)
+
+VERITY is Bluware's patented system for validated, auditable, reproducible subsurface data interpretation. Patent title: "System and Method for Validated Subsurface Data Interpretation Using Multi-Tier AI Inference and Provenance Tracking."
+
+### Core Architecture — 9 Components
+
+1. **Metadata Extraction & Indexing Layer** — Extracts structured metadata from VDS/SEG-Y into Elasticsearch. Enables metadata-first inference: answer questions from metadata before touching raw traces.
+
+2. **Local Inference Engine** — Quantized models (1B-70B) running locally via browser WebGPU/WASM, Ollama, llama.cpp, or Docker. Handles validation, screening, QC. Seismic data never leaves local environment.
+
+3. **Cloud Inference Layer** — Cloud LLM (Claude) for complex geological interpretation requiring multi-step reasoning.
+
+4. **Cloud-Burst Compute Layer** — Serverless GPU compute (Modal, AWS Batch) for HPC workloads: FWI, RTM, spectral decomposition, attribute generation.
+
+5. **Domain-Specific Inference Router** — Progressive data access state machine:
+   - State 1: Metadata-only (local, no trace data)
+   - State 2: Targeted data access (specific traces via MCP/OpenVDS)
+   - State 3: Volume-scale computation (cloud-burst HPC)
+   - Transitions governed by query complexity, connectivity, validation outcomes, conflict factor K.
+
+6. **Anti-Hallucination Validation Engine** — 50+ geophysical domain rules with structured definitions:
+   - Each rule: Rule ID, Category, Trigger Condition, Enforcement Tier (CRITICAL/WARNING/PASS), Remediation Action, DS Mass Impact
+   - CRITICAL violations block output → auto-remediation loop: identify missing evidence → execute tool call → regenerate → re-validate (max 2 retries)
+   - Categories: Provenance, Geological Naming, Units, Interpretation Logic, Data Consistency, Spatial Validity, Temporal Consistency
+
+7. **Activity Model Lineage Tracker** — Platform-agnostic provenance system. Every system operation logged as Activity Instance:
+   - Instance ID, Template Reference, Parent Activity, Compute Tier, Input/Output References, Validation Result, Timestamps
+   - Produces computationally active DAG (not passive audit log)
+   - DAG enables: uncertainty propagation, staleness detection, conflict factor feedback, replay
+   - Maps to OSDU Work Product Components when OSDU available, but operates standalone
+   - Key distinction from OSDU WPC: carries DS mass functions, supports forward traversal, captures AI reasoning provenance
+
+8. **Dempster-Shafer Confidence Scoring** — Evidence-based confidence with uncertainty propagation:
+   - Mass functions: m(H) belief, m(¬H) disbelief, m(Θ) ignorance. Must sum to 1.0.
+   - Dempster combination: m_combined(A) = [1/(1-K)] × Σ m₁(B)·m₂(C) for B∩C=A
+   - Conflict factor K: low (<0.15) agree, moderate (0.15-0.35) flag, high (≥0.35) suspend
+   - Sequential propagation: m_downstream(H) = m_operation(H) × Bel_upstream
+   - Chain decay: Bel_final = Bel_computed × α^n (α = 0.98-0.99)
+   - Output: Belief-Plausibility interval [Bel, Pl], ignorance gap (Pl-Bel), conflict K
+   - Ignorance gap = value of additional data acquisition
+
+9. **Context-Adaptive Calibration** — 80-dimensional metadata feature vector per survey:
+   - Acquisition signature (dims 1-15), Statistical signature (16-40), Geological context (41-60), Processing provenance (61-80)
+   - Geophysically-weighted distance: d(x,y) = sqrt((x-y)ᵀ W(c)(x-y)) where W(c) conditioned on task
+   - Analogue retrieval modifies: validation rule tiers, DS mass functions, conflict K thresholds
+   - Self-improving: interpretation outcomes feed back to refine weight matrix W(c)
+   - Cold-start: identity W (equal weights), fully functional, converges after 10-20 interpretations
+
+### Lineage-Aware Re-interpretation (Component 9 from patent)
+
+- Change events from data sources (new well, reprocessed survey)
+- Forward BFS traversal of DAG to find stale Activity Instances
+- Materiality score: M = Δ_source × S(template, change_type) × λ^hops
+- Priority: P = M × D(downstream_count) × Bel_current
+- Re-execute in topological sort order (Kahn's algorithm)
+- Delta report: ΔBel, ΔK, claim diffs, validation status changes
+- Original activities preserved as superseded (versioned history)
+
+### Key Patent Claims
+
+1. Validated interpretation: metadata query → analogue retrieval → progressive routing → local compute → cloud interpretation → validation → auto-remediation → DS confidence → delivery with Bel/Pl → lineage recording
+2. Uncertainty propagation through DAG with DS mass functions
+3. Forward traversal staleness detection with materiality M = Δ × S × λ^hops
+4. Anti-hallucination: CRITICAL rules → auto-remediation → re-validation → increased m(Θ) for remediated instances
+5. Progressive data access state machine (metadata → targeted → volume-scale)
+
+### Implementation Notes
+
+- Activity Instances are platform-agnostic — work standalone, map to OSDU optionally
+- SeismicCop (existing) maps to Tier 1 validation rules
+- No AI self-validation (ADR-004) — all validation is deterministic rules + DS math
+- Auto-remediation legitimately uses Claude (new prompt with constraints, not self-grading)
+- Remediated activities carry higher m(Θ) than non-remediated (residual uncertainty from initial failure)
+
 ## ScaleOut Integration (Branch: IntegrateScaleOut)
 
 ScaleOut Launcher is a seismic data processing workflow management system. The API spec is in `scaleout.json` (OpenAPI 3.1.0, version 4.1.0).
