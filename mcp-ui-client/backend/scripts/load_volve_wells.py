@@ -54,13 +54,24 @@ MARKERS_DIR = WELLS_DIR / "Well_Markers"
 CHECKSHOTS_DIR = WELLS_DIR / "Well_Checkshots"
 LAS_DIR = ORIGINAL_WELLS / "Well_logs_pr_WELL"
 
-# LAS files to upload per well (petrophysical composite — most complete)
-LAS_TARGETS = {
-    "15/9-F-11 B": "15_9-F-11 B/05.PETROPHYSICAL INTERPRETATION/WLC_PETRO_COMPUTED_INPUT_1.LAS",
-    "15/9-F-11 T2": "15_9-F-11 T2/05.PETROPHYSICAL INTERPRETATION/WLC_PETRO_COMPUTED_INPUT_1.LAS",
-    "15/9-F-1 A": "15_9-F-1 A/05.PETROPHYSICAL INTERPRETATION/WLC_PETRO_COMPUTED_INPUT_1.LAS",
-    "15/9-F-1": "15_9-F-1/05.PETROPHYSICAL INTERPRETATION/WLC_PETRO_COMPUTED_INPUT_1.LAS",
-}
+def _discover_petrophysical_las() -> dict:
+    """Auto-discover all wells with petrophysical LAS files."""
+    targets = {}
+    if not LAS_DIR.exists():
+        return targets
+    for well_dir in sorted(LAS_DIR.iterdir()):
+        if not well_dir.is_dir():
+            continue
+        petro_dir = well_dir / "05.PETROPHYSICAL INTERPRETATION"
+        if not petro_dir.exists():
+            continue
+        # Find the INPUT LAS (has raw curves, not computed output)
+        for las_file in petro_dir.glob("*INPUT*.LAS"):
+            # Convert folder name to well name: 15_9-F-11 B → 15/9-F-11 B
+            well_name = well_dir.name.replace("15_9", "15/9", 1)
+            targets[well_name] = las_file
+            break
+    return targets
 
 # Well name to marker/checkshot filename mapping
 WELL_FILE_MAP = {
@@ -130,16 +141,16 @@ async def main():
 
     all_logs = {}
     if not args.skip_logs:
-        for well_name, las_rel in LAS_TARGETS.items():
-            if args.wells and well_name not in [h.name for h in headers]:
+        las_targets = _discover_petrophysical_las()
+        print(f"  Found {len(las_targets)} wells with petrophysical LAS")
+        for well_name, las_path in las_targets.items():
+            if args.wells and well_name not in args.wells:
                 continue
-            las_path = LAS_DIR / las_rel
-            if las_path.exists():
-                try:
-                    all_logs[well_name] = parse_las_file(las_path)
-                    print(f"  ✓ {well_name}: {len(all_logs[well_name].curve_names)} curves")
-                except Exception as e:
-                    print(f"  ⚠ {well_name}: LAS parse error — {e}")
+            try:
+                all_logs[well_name] = parse_las_file(las_path)
+                print(f"  ✓ {well_name}: {len(all_logs[well_name].curve_names)} curves")
+            except Exception as e:
+                print(f"  ⚠ {well_name}: LAS parse error — {e}")
 
     # =========================================================================
     # Phase 2: Validate
