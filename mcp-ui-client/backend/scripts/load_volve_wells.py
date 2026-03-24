@@ -339,8 +339,9 @@ async def main():
                 except Exception as e:
                     print(f"      ✗ {well_name} parent creation failed: {e}")
                     continue
-            curves = [{"Mnemonic": c, "Unit": log_data.curve_units.get(c, "")}
-                      for c in log_data.curve_names]
+            # Build Curves metadata — CurveID must match ALL parquet column names including DEPTH
+            curves = [{"CurveID": "DEPTH", "Mnemonic": "DEPTH"}]
+            curves += [{"CurveID": c, "Mnemonic": c} for c in log_data.curve_names]
             record = WellLogRecord(
                 name=well_name,
                 wellbore_id=wellbore_ids[well_name],
@@ -353,6 +354,29 @@ async def main():
                 log_id = result.get("id", record.to_osdu_record(partition)["id"])
                 manifest["record_ids"].append(log_id)
                 print(f"    ✓ {well_name}: {len(curves)} curves → {log_id}")
+
+                # Upload bulk curve data as parquet
+                import pandas as pd
+                import numpy as np
+                import io
+
+                data_dict = {"DEPTH": log_data.depth_values}
+                for cname in log_data.curve_names:
+                    arr = log_data.curves[cname].copy()
+                    arr = np.where(arr == log_data.null_value, np.nan, arr)
+                    data_dict[cname] = arr
+
+                df = pd.DataFrame(data_dict)
+                buf = io.BytesIO()
+                df.to_parquet(buf, index=False)
+                parquet_bytes = buf.getvalue()
+
+                try:
+                    upload_result = await client.upload_log_data(log_id, parquet_bytes)
+                    rows = upload_result.get("rowCount", 0)
+                    print(f"      ↳ bulk data: {rows} rows, {len(parquet_bytes)/1024:.0f} KB")
+                except Exception as e:
+                    print(f"      ↳ bulk data upload failed: {e}")
             except Exception as e:
                 print(f"    ✗ {well_name}: {e}")
 

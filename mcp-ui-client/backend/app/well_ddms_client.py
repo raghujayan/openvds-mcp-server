@@ -156,14 +156,17 @@ class WellLogRecord:
 
     def to_osdu_record(self, partition: str) -> Dict[str, Any]:
         slug = _slugify(f"volve-{self.name}-log")
+        data: Dict[str, Any] = {
+            "WellboreID": self.wellbore_id,
+        }
+        if self.curves:
+            data["Curves"] = self.curves
         return {
             "id": f"{partition}:work-product-component--WellLog:{slug}",
             "kind": "osdu:wks:work-product-component--WellLog:1.0.0",
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
-            "data": {
-                "WellboreID": self.wellbore_id,
-            },
+            "data": data,
         }
 
 
@@ -256,6 +259,72 @@ class WellDDMSClient:
         """Create a well log metadata record via DDMS."""
         osdu = record.to_osdu_record(self.data_partition_id)
         result = await self._post("/welllogs", [osdu])
-        if isinstance(result, list) and len(result) > 0:
-            return result[0]
-        return {"id": osdu["id"]}
+        record_id = osdu["id"]
+        versioned_id = record_id
+        if isinstance(result, dict):
+            ids = result.get("recordIdVersions", result.get("recordIds", []))
+            if ids:
+                versioned_id = ids[0]
+            record_id = result.get("recordIds", [record_id])[0]
+        return {"id": record_id, "versioned_id": versioned_id}
+
+    async def upload_log_data(self, record_id: str, parquet_bytes: bytes) -> Dict[str, Any]:
+        """Upload well log curve data via session-based bulk API.
+
+        Args:
+            record_id: WellLog record ID (non-versioned)
+            parquet_bytes: Apache Parquet file bytes with DEPTH + curve columns
+
+        Returns:
+            Upload result with row/column counts
+        """
+        url = f"{self.base_url}{DDMS_PATH}"
+        headers = await self._get_headers()
+
+        # Step 1: Create session
+        headers_json = {**headers, "Content-Type": "application/json"}
+        r = await self._client.post(
+            f"{url}/welllogs/{record_id}/sessions",
+            json={"mode": "overwrite"},
+            headers=headers_json,
+        )
+        if r.status_code >= 400:
+            logger.error(f"Session create failed: {r.status_code} {r.text[:200]}")
+            r.raise_for_status()
+        session_id = r.json()["id"]
+        logger.info(f"Upload session created: {session_id}")
+
+        # Step 2: Upload parquet data
+        headers_parquet = {**headers, "Content-Type": "application/x-parquet"}
+        r2 = await self._client.post(
+            f"{url}/welllogs/{record_id}/sessions/{session_id}/data",
+            content=parquet_bytes,
+            headers=headers_parquet,
+        )
+        if r2.status_code >= 400:
+            logger.error(f"Data upload failed: {r2.status_code} {r2.text[:200]}")
+            # Abandon session
+            await self._client.patch(
+                f"{url}/welllogs/{record_id}/sessions/{session_id}",
+                json={"state": "abandon"}, headers=headers_json,
+            )
+            r2.raise_for_status()
+
+        upload_result = r2.json()
+        logger.info(f"Data uploaded: {upload_result.get('rowCount', 0)} rows")
+
+        # Step 3: Commit session
+        r3 = await self._client.patch(
+            f"{url}/welllogs/{record_id}/sessions/{session_id}",
+            json={"state": "commit"}, headers=headers_json,
+        )
+        if r3.status_code >= 400:
+            logger.error(f"Commit failed: {r3.status_code} {r3.text[:200]}")
+            await self._client.patch(
+                f"{url}/welllogs/{record_id}/sessions/{session_id}",
+                json={"state": "abandon"}, headers=headers_json,
+            )
+            r3.raise_for_status()
+
+        logger.info(f"Session committed for {record_id}")
+        return upload_result
