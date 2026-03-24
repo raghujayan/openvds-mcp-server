@@ -240,9 +240,10 @@ async def main():
         try:
             result = await client.create_well(record)
             well_id = result.get("id", record.to_osdu_record(partition)["id"])
-            well_ids[h.name] = well_id
+            versioned_id = result.get("versioned_id", well_id)
+            well_ids[h.name] = versioned_id  # Use versioned ID for child references
             manifest["record_ids"].append(well_id)
-            print(f"    ✓ {h.name} → {well_id}")
+            print(f"    ✓ {h.name} → {versioned_id}")
         except Exception as e:
             print(f"    ✗ {h.name}: {e}")
 
@@ -261,9 +262,10 @@ async def main():
         try:
             result = await client.create_wellbore(record)
             wb_id = result.get("id", record.to_osdu_record(partition)["id"])
-            wellbore_ids[h.name] = wb_id
+            versioned_wb_id = result.get("versioned_id", wb_id)
+            wellbore_ids[h.name] = versioned_wb_id  # Use versioned ID for child references
             manifest["record_ids"].append(wb_id)
-            print(f"    ✓ {h.name} → {wb_id}")
+            print(f"    ✓ {h.name} → {versioned_wb_id}")
         except Exception as e:
             print(f"    ✗ {h.name}: {e}")
 
@@ -276,8 +278,6 @@ async def main():
             {
                 "MarkerName": m.formation_name,
                 "MarkerMeasuredDepth": m.md,
-                "MarkerTrueVerticalDepth": m.tvd,
-                "MarkerTrueVerticalDepthSubSea": m.tvdss,
             }
             for m in markers
         ]
@@ -299,9 +299,12 @@ async def main():
     for well_name, checkshots in all_checkshots.items():
         if well_name not in wellbore_ids:
             continue
+        mds = [e.md for e in checkshots if e.md > 0]
         record = TrajectoryRecord(
             name=well_name,
             wellbore_id=wellbore_ids[well_name],
+            top_md=min(mds) if mds else 0.0,
+            bottom_md=max(mds) if mds else 0.0,
         )
         try:
             result = await client.create_trajectory(record)

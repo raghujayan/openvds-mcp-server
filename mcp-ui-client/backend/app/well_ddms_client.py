@@ -54,28 +54,29 @@ class WellRecord:
 
     def to_osdu_record(self, partition: str) -> Dict[str, Any]:
         slug = _slugify(f"volve-{self.name}")
+        data: Dict[str, Any] = {
+            "FacilityName": self.name,
+        }
+        # SpatialLocation with GeoJSON FeatureCollection (OSDU Well schema requirement)
+        if self.latitude and self.longitude:
+            data["SpatialLocation"] = {
+                "Wgs84Coordinates": {
+                    "type": "FeatureCollection",
+                    "features": [{
+                        "type": "Feature",
+                        "geometry": {
+                            "type": "Point",
+                            "coordinates": [self.longitude, self.latitude],
+                        },
+                    }],
+                }
+            }
         return {
             "id": f"{partition}:master-data--Well:{slug}",
             "kind": "osdu:wks:master-data--Well:1.0.0",
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
-            "data": {
-                "FacilityName": self.name,
-                "FacilityOperator": self.operator,
-                "FieldName": self.field_name,
-                "CountryID": self.country,
-                "VirtualProperties.DefaultName": self.name,
-                "SpatialLocation": {
-                    "Wgs84Coordinates": {
-                        "type": "Point",
-                        "coordinates": [self.longitude, self.latitude],
-                    }
-                } if self.latitude and self.longitude else None,
-                "ExtensionProperties": {
-                    "LoadedBy": "GeoAgent Well Loader",
-                    "Source": "Equinor Volve Public Dataset",
-                },
-            },
+            "data": data,
         }
 
 
@@ -89,19 +90,16 @@ class WellboreRecord:
 
     def to_osdu_record(self, partition: str) -> Dict[str, Any]:
         slug = _slugify(f"volve-{self.name}-wb")
+        data: Dict[str, Any] = {
+            "FacilityName": self.name,
+            "WellID": self.well_id,
+        }
         return {
             "id": f"{partition}:master-data--Wellbore:{slug}",
             "kind": "osdu:wks:master-data--Wellbore:1.0.0",
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
-            "data": {
-                "FacilityName": self.name,
-                "WellID": self.well_id,
-                "TotalMeasuredDepth": self.total_md,
-                "TotalVerticalDepth": self.total_tvd,
-                "DatumElevation": self.datum_elevation,
-                "VirtualProperties.DefaultName": self.name,
-            },
+            "data": data,
         }
 
 
@@ -119,10 +117,8 @@ class MarkerSetRecord:
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
             "data": {
-                "Name": self.name,
                 "WellboreID": self.wellbore_id,
                 "Markers": self.markers,
-                "VirtualProperties.DefaultName": self.name,
             },
         }
 
@@ -131,6 +127,8 @@ class MarkerSetRecord:
 class TrajectoryRecord:
     name: str
     wellbore_id: str
+    top_md: float = 0.0
+    bottom_md: float = 0.0
 
     def to_osdu_record(self, partition: str) -> Dict[str, Any]:
         slug = _slugify(f"volve-{self.name}-traj")
@@ -140,9 +138,9 @@ class TrajectoryRecord:
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
             "data": {
-                "Name": f"{self.name} Trajectory",
                 "WellboreID": self.wellbore_id,
-                "VirtualProperties.DefaultName": f"{self.name} Trajectory",
+                "TopDepthMeasuredDepth": self.top_md,
+                "BaseDepthMeasuredDepth": self.bottom_md,
             },
         }
 
@@ -163,12 +161,7 @@ class WellLogRecord:
             "acl": _default_acl(partition),
             "legal": _default_legal(partition),
             "data": {
-                "Name": f"{self.name} Petrophysical Log",
                 "WellboreID": self.wellbore_id,
-                "TopMeasuredDepth": self.top_md,
-                "BottomMeasuredDepth": self.bottom_md,
-                "Curves": self.curves,
-                "VirtualProperties.DefaultName": f"{self.name} Petrophysical Log",
             },
         }
 
@@ -216,20 +209,31 @@ class WellDDMSClient:
         return response.json()
 
     async def create_well(self, record: WellRecord) -> Dict[str, Any]:
-        """Create a well record via DDMS."""
+        """Create a well record via DDMS. Returns dict with id and versioned_id."""
         osdu = record.to_osdu_record(self.data_partition_id)
         result = await self._post("/wells", [osdu])
-        if isinstance(result, list) and len(result) > 0:
-            return result[0]
-        return {"id": osdu["id"]}
+        # DDMS returns {recordIds: [...], recordIdVersions: [...]}
+        record_id = osdu["id"]
+        versioned_id = record_id
+        if isinstance(result, dict):
+            ids = result.get("recordIdVersions", result.get("recordIds", []))
+            if ids:
+                versioned_id = ids[0]
+            record_id = result.get("recordIds", [record_id])[0]
+        return {"id": record_id, "versioned_id": versioned_id}
 
     async def create_wellbore(self, record: WellboreRecord) -> Dict[str, Any]:
-        """Create a wellbore record via DDMS."""
+        """Create a wellbore record via DDMS. Returns dict with id and versioned_id."""
         osdu = record.to_osdu_record(self.data_partition_id)
         result = await self._post("/wellbores", [osdu])
-        if isinstance(result, list) and len(result) > 0:
-            return result[0]
-        return {"id": osdu["id"]}
+        record_id = osdu["id"]
+        versioned_id = record_id
+        if isinstance(result, dict):
+            ids = result.get("recordIdVersions", result.get("recordIds", []))
+            if ids:
+                versioned_id = ids[0]
+            record_id = result.get("recordIds", [record_id])[0]
+        return {"id": record_id, "versioned_id": versioned_id}
 
     async def create_marker_set(self, record: MarkerSetRecord) -> Dict[str, Any]:
         """Create a wellbore marker set via DDMS."""
