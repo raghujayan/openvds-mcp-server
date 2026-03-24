@@ -141,6 +141,7 @@ class TrajectoryRecord:
                 "WellboreID": self.wellbore_id,
                 "TopDepthMeasuredDepth": self.top_md,
                 "BaseDepthMeasuredDepth": self.bottom_md,
+                "VerticalMeasurement": {},
             },
         }
 

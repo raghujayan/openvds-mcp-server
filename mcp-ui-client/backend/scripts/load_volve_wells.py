@@ -318,8 +318,27 @@ async def main():
     if not args.skip_logs:
         print("\n  Creating well log records...")
         for well_name, log_data in all_logs.items():
+            # Create well + wellbore on the fly if not in header file
             if well_name not in wellbore_ids:
-                continue
+                print(f"    Creating parent records for {well_name}...")
+                try:
+                    lat, lon = transform_coordinates(435049.1, 6478568.2)  # Volve field center
+                    w_record = WellRecord(name=well_name, latitude=lat, longitude=lon)
+                    w_result = await client.create_well(w_record)
+                    w_id = w_result.get("versioned_id", w_result.get("id"))
+                    well_ids[well_name] = w_id
+                    manifest["record_ids"].append(w_result.get("id"))
+
+                    wb_record = WellboreRecord(name=well_name, well_id=w_id,
+                                                total_md=log_data.stop_depth)
+                    wb_result = await client.create_wellbore(wb_record)
+                    wb_id = wb_result.get("versioned_id", wb_result.get("id"))
+                    wellbore_ids[well_name] = wb_id
+                    manifest["record_ids"].append(wb_result.get("id"))
+                    print(f"      ✓ {well_name} well + wellbore created")
+                except Exception as e:
+                    print(f"      ✗ {well_name} parent creation failed: {e}")
+                    continue
             curves = [{"Mnemonic": c, "Unit": log_data.curve_units.get(c, "")}
                       for c in log_data.curve_names]
             record = WellLogRecord(
