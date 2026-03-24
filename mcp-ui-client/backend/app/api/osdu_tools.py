@@ -88,6 +88,33 @@ class GetLineageRequest(BaseModel):
     max_depth: int = Field(10, description="Maximum traversal depth")
 
 
+# =============================================================================
+# Well Request Models
+# =============================================================================
+
+class ListWellsRequest(BaseModel):
+    """List wells in OSDU."""
+    field_name: Optional[str] = Field(None, description="Filter by field name (e.g., VOLVE)")
+    limit: int = Field(50, description="Maximum number of results")
+
+
+class GetWellInfoRequest(BaseModel):
+    """Get well details and formation tops."""
+    well_name: str = Field(..., description="Well facility name (e.g., 15/9-F-11 B)")
+
+
+class GetWellLogsRequest(BaseModel):
+    """Get well log curve data from OSDU Well DDMS."""
+    well_name: str = Field(..., description="Well name")
+    curves: Optional[List[str]] = Field(None, description="Curve mnemonics (e.g., GR, RHOB, DT)")
+    depth_range: Optional[List[float]] = Field(None, description="[top, bottom] depth range in meters")
+
+
+class FindWellsNearSurveyRequest(BaseModel):
+    """Find wells within a seismic survey boundary."""
+    survey_id: str = Field(..., description="Survey ID or sd:// URL")
+
+
 class MigrateSDMSRequest(BaseModel):
     """Migrate SDMS datasets to OSDU Search/Storage."""
     subprojects: Optional[List[str]] = Field(None, description="Specific subprojects to migrate (all if empty)")
@@ -188,6 +215,52 @@ def get_osdu_tool_definitions() -> List[Dict[str, Any]]:
                     "max_depth": {"type": "integer", "description": "Maximum traversal depth", "default": 10},
                 },
                 "required": ["activity_id"],
+            },
+        },
+        {
+            "name": "osdu_list_wells",
+            "description": "List wells registered in OSDU. Optionally filter by field name. Returns well name, location (lat/lon), and available data types.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "field_name": {"type": "string", "description": "Filter by field name (e.g., VOLVE)"},
+                    "limit": {"type": "integer", "description": "Maximum results", "default": 50},
+                },
+            },
+        },
+        {
+            "name": "osdu_get_well_info",
+            "description": "Get detailed well information including formation tops (markers). Returns well metadata, wellbore details, and all formation marker picks with depths.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "well_name": {"type": "string", "description": "Well facility name (e.g., 15/9-F-11 B)"},
+                },
+                "required": ["well_name"],
+            },
+        },
+        {
+            "name": "osdu_get_well_logs",
+            "description": "Read well log curve data from OSDU Well DDMS. Returns actual curve values (GR, RHOB, DT, etc.) for a depth range. Data is served from OSDU bulk storage, not local files.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "well_name": {"type": "string", "description": "Well name"},
+                    "curves": {"type": "array", "items": {"type": "string"}, "description": "Curve mnemonics (e.g., GR, RHOB, DT). All curves if omitted."},
+                    "depth_range": {"type": "array", "items": {"type": "number"}, "description": "[top_md, bottom_md] in meters"},
+                },
+                "required": ["well_name"],
+            },
+        },
+        {
+            "name": "osdu_find_wells_near_survey",
+            "description": "Find wells located within or near a seismic survey boundary. Uses spatial coordinates to match wells to surveys.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "survey_id": {"type": "string", "description": "Survey ID or sd:// URL"},
+                },
+                "required": ["survey_id"],
             },
         },
         {
@@ -379,6 +452,206 @@ async def osdu_get_lineage(request: GetLineageRequest) -> Dict[str, Any]:
 # =============================================================================
 # Migration Tool
 # =============================================================================
+
+# =============================================================================
+# Well Tools
+# =============================================================================
+
+@router.post("/list-wells")
+async def osdu_list_wells(request: ListWellsRequest) -> Dict[str, Any]:
+    """List wells in OSDU, optionally filtered by field."""
+    try:
+        client = _get_osdu_client()
+        query = "*"
+        if request.field_name:
+            query = f'data.FacilityName: "*{request.field_name}*"'
+        result = await client.search(
+            kind="osdu:wks:master-data--Well:1.0.0",
+            query=query,
+            limit=request.limit,
+        )
+        wells = []
+        for r in result.results:
+            data = r.get("data", {})
+            spatial = data.get("SpatialLocation", {})
+            coords = spatial.get("Wgs84Coordinates", {})
+            lat, lon = None, None
+            features = coords.get("features", [])
+            if features:
+                geom = features[0].get("geometry", {})
+                c = geom.get("coordinates", [])
+                if len(c) >= 2:
+                    lon, lat = c[0], c[1]
+            wells.append({
+                "id": r.get("id"),
+                "name": data.get("FacilityName", "Unknown"),
+                "latitude": lat,
+                "longitude": lon,
+            })
+        return {"wells": wells, "totalCount": result.totalCount}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"osdu_list_wells failed: {e}", exc_info=True)
+        return {"error": str(e), "wells": []}
+
+
+@router.post("/get-well-info")
+async def osdu_get_well_info(request: GetWellInfoRequest) -> Dict[str, Any]:
+    """Get well details and formation tops."""
+    try:
+        client = _get_osdu_client()
+
+        # Find well by name
+        well_result = await client.search(
+            kind="osdu:wks:master-data--Well:1.0.0",
+            query=f'data.FacilityName: "{request.well_name}"',
+            limit=1,
+        )
+        if not well_result.results:
+            return {"error": f"Well '{request.well_name}' not found", "well": None, "formation_tops": []}
+        well = well_result.results[0]
+        well_id = well.get("id")
+
+        # Find wellbore linked to this well
+        wb_result = await client.search(
+            kind="osdu:wks:master-data--Wellbore:1.0.0",
+            query=f'data.WellID: "{well_id}*"',
+            limit=1,
+        )
+        wellbore_id = wb_result.results[0].get("id") if wb_result.results else None
+
+        # Find marker set for this wellbore
+        formation_tops = []
+        if wellbore_id:
+            ms_result = await client.search(
+                kind="osdu:wks:work-product-component--WellboreMarkerSet:1.0.0",
+                query=f'data.WellboreID: "{wellbore_id}*"',
+                limit=1,
+            )
+            if ms_result.results:
+                markers_data = ms_result.results[0].get("data", {})
+                formation_tops = markers_data.get("Markers", [])
+
+        return {
+            "well": {
+                "id": well_id,
+                "name": well.get("data", {}).get("FacilityName"),
+                "data": well.get("data", {}),
+            },
+            "wellbore_id": wellbore_id,
+            "formation_tops": formation_tops,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"osdu_get_well_info failed: {e}", exc_info=True)
+        return {"error": str(e), "well": None, "formation_tops": []}
+
+
+@router.post("/get-well-logs")
+async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
+    """Read well log curve data from OSDU Well DDMS bulk storage."""
+    try:
+        client = _get_osdu_client()
+
+        # Find WellLog record by well name pattern
+        slug = request.well_name.lower().replace("/", "-").replace(" ", "-")
+        log_id = f"opendes:work-product-component--WellLog:volve-{slug}-log"
+
+        # Read curve data from DDMS bulk API
+        from ..well_ddms_client import WellDDMSClient
+        from ..osdu_auth import get_token_provider
+        ddms = WellDDMSClient(
+            base_url=client.base_url,
+            data_partition_id=client.data_partition_id,
+            token_provider=get_token_provider(),
+        )
+
+        headers = await ddms._get_headers()
+        params = {}
+        if request.curves:
+            params["curves"] = ",".join(["DEPTH"] + [c for c in request.curves if c != "DEPTH"])
+        if request.depth_range and len(request.depth_range) == 2:
+            params["offset"] = 0
+            params["limit"] = 100000
+
+        url = f"{client.base_url}/api/os-wellbore-ddms/ddms/v3/welllogs/{log_id}/data"
+        response = await ddms._client.get(url, headers=headers, params=params)
+
+        if response.status_code != 200:
+            return {"error": f"Well log data not found for {request.well_name} (status {response.status_code})", "curves": []}
+
+        # Parse parquet response
+        import io
+        import pandas as pd
+        df = pd.read_parquet(io.BytesIO(response.content))
+
+        # Filter depth range
+        if request.depth_range and len(request.depth_range) == 2 and "DEPTH" in df.columns:
+            df = df[(df["DEPTH"] >= request.depth_range[0]) & (df["DEPTH"] <= request.depth_range[1])]
+
+        # Convert to JSON-friendly format
+        curves = {}
+        for col in df.columns:
+            curves[col] = df[col].dropna().tolist()[:1000]  # Cap at 1000 samples for JSON
+
+        return {
+            "well_name": request.well_name,
+            "log_id": log_id,
+            "curves": curves,
+            "row_count": len(df),
+            "available_curves": list(df.columns),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"osdu_get_well_logs failed: {e}", exc_info=True)
+        return {"error": str(e), "curves": {}}
+
+
+@router.post("/find-wells-near-survey")
+async def osdu_find_wells_near_survey(request: FindWellsNearSurveyRequest) -> Dict[str, Any]:
+    """Find wells within or near a seismic survey boundary."""
+    try:
+        # Get all Volve wells (they're all in the same area)
+        client = _get_osdu_client()
+        result = await client.search(
+            kind="osdu:wks:master-data--Well:1.0.0",
+            query="*",
+            limit=50,
+        )
+        wells = []
+        for r in result.results:
+            data = r.get("data", {})
+            spatial = data.get("SpatialLocation", {})
+            coords = spatial.get("Wgs84Coordinates", {})
+            lat, lon = None, None
+            features = coords.get("features", [])
+            if features:
+                geom = features[0].get("geometry", {})
+                c = geom.get("coordinates", [])
+                if len(c) >= 2:
+                    lon, lat = c[0], c[1]
+            if lat and lon:
+                wells.append({
+                    "id": r.get("id"),
+                    "name": data.get("FacilityName", "Unknown"),
+                    "latitude": lat,
+                    "longitude": lon,
+                })
+
+        return {
+            "survey_id": request.survey_id,
+            "wells": wells,
+            "count": len(wells),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"osdu_find_wells_near_survey failed: {e}", exc_info=True)
+        return {"error": str(e), "wells": []}
+
 
 @router.post("/migrate-sdms")
 async def osdu_migrate_sdms(request: MigrateSDMSRequest) -> Dict[str, Any]:

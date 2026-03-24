@@ -38,9 +38,11 @@ from .osdu_tools import (
     osdu_search_surveys, osdu_search_records, osdu_get_record,
     osdu_list_subprojects, osdu_list_datasets,
     osdu_log_activity, osdu_get_lineage, osdu_migrate_sdms,
+    osdu_list_wells, osdu_get_well_info, osdu_get_well_logs, osdu_find_wells_near_survey,
     SearchSurveyRequest, SearchRecordsRequest, GetRecordRequest,
     ListSDMSSubprojectsRequest, ListSDMSDatasetsRequest,
     LogActivityRequest, GetLineageRequest, MigrateSDMSRequest,
+    ListWellsRequest, GetWellInfoRequest, GetWellLogsRequest, FindWellsNearSurveyRequest,
 )
 
 logger = logging.getLogger("chat-api")
@@ -235,6 +237,22 @@ async def execute_osdu_tool(tool_name: str, tool_input: Dict[str, Any]) -> Dict[
             request = MigrateSDMSRequest(**tool_input)
             return await osdu_migrate_sdms(request)
 
+        elif tool_name == "osdu_list_wells":
+            request = ListWellsRequest(**tool_input)
+            return await osdu_list_wells(request)
+
+        elif tool_name == "osdu_get_well_info":
+            request = GetWellInfoRequest(**tool_input)
+            return await osdu_get_well_info(request)
+
+        elif tool_name == "osdu_get_well_logs":
+            request = GetWellLogsRequest(**tool_input)
+            return await osdu_get_well_logs(request)
+
+        elif tool_name == "osdu_find_wells_near_survey":
+            request = FindWellsNearSurveyRequest(**tool_input)
+            return await osdu_find_wells_near_survey(request)
+
         else:
             return {"error": f"Unknown OSDU tool: {tool_name}"}
 
@@ -409,6 +427,24 @@ OSDU ERROR HANDLING — CRITICAL:
 - If authentication fails (401), tell the user their token is expired or invalid.
 - If the client is not configured (500), tell the user to configure OSDU in Settings.
 - Be direct and honest. State what worked, what failed, and why.
+
+=== OSDU WELL DATA ===
+
+OSDU has Volve field well data including wells, wellbores, formation tops, and well logs.
+Use well tools when users want to:
+- Find wells in a field or near a seismic survey
+- Get formation tops for a well (e.g., Utsira Fm, Draupne Fm depths)
+- Read well log curves (GR, RHOB, DT, NPHI, RT) from OSDU
+- Compare well data with seismic observations
+
+WELL WORKFLOW:
+1. Use osdu_list_wells to see available wells (optionally filter by field)
+2. Use osdu_get_well_info to get well details + formation tops
+3. Use osdu_get_well_logs to read actual curve data for a depth range
+4. Use osdu_find_wells_near_survey to find wells within a seismic survey
+
+Available Volve wells with logs: F-1, F-1 A, F-1 B, F-1 C, F-11, F-11 A, F-11 B, F-11 T2, F-12, F-15 D
+Wells with sonic (DT/DTS) for well-seismic tie: F-11 T2, F-1 A, F-1
 
 OSDU TIPS:
 - OSDU records use kinds like "osdu:wks:master-data--SeismicAcquisitionSurvey:1.2.0"
