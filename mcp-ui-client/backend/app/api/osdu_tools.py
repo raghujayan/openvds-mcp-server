@@ -26,6 +26,49 @@ logger = logging.getLogger("osdu-tools")
 router = APIRouter(prefix="/api/tools/osdu", tags=["osdu-tools"])
 
 
+def _extract_well_coordinates(data: Dict[str, Any]) -> tuple:
+    """Extract (lat, lon) from well data in any OSDU format.
+
+    Handles three formats:
+    1. Search: data["SpatialLocation.Wgs84Coordinates"] = {type: "geometrycollection", geometries: [{type: "point", coordinates: [lon, lat]}]}
+    2. Search: data["VirtualProperties.DefaultLocation.Wgs84Coordinates"] = same format
+    3. DDMS GET: data["SpatialLocation"]["Wgs84Coordinates"] = {type: "FeatureCollection", features: [{type: "Feature", geometry: {type: "Point", coordinates: [lon, lat]}}]}
+
+    Returns (latitude, longitude) or (None, None).
+    """
+    # Try Search flattened format first (most common in list operations)
+    for key in ("SpatialLocation.Wgs84Coordinates", "VirtualProperties.DefaultLocation.Wgs84Coordinates"):
+        geo = data.get(key)
+        if isinstance(geo, dict):
+            # geometrycollection format
+            geometries = geo.get("geometries", [])
+            if geometries:
+                coords = geometries[0].get("coordinates", [])
+                if len(coords) >= 2:
+                    return (coords[1], coords[0])  # lat, lon
+            # FeatureCollection format (shouldn't appear in Search but handle anyway)
+            features = geo.get("features", [])
+            if features:
+                geom = features[0].get("geometry", {})
+                coords = geom.get("coordinates", [])
+                if len(coords) >= 2:
+                    return (coords[1], coords[0])
+
+    # Try DDMS nested format
+    spatial = data.get("SpatialLocation", {})
+    if isinstance(spatial, dict):
+        wgs = spatial.get("Wgs84Coordinates", {})
+        if isinstance(wgs, dict):
+            features = wgs.get("features", [])
+            if features:
+                geom = features[0].get("geometry", {})
+                coords = geom.get("coordinates", [])
+                if len(coords) >= 2:
+                    return (coords[1], coords[0])
+
+    return (None, None)
+
+
 def _get_osdu_client() -> OSDUClient:
     client = get_osdu_client()
     if not client:
@@ -473,15 +516,7 @@ async def osdu_list_wells(request: ListWellsRequest) -> Dict[str, Any]:
         wells = []
         for r in result.results:
             data = r.get("data", {})
-            spatial = data.get("SpatialLocation", {})
-            coords = spatial.get("Wgs84Coordinates", {})
-            lat, lon = None, None
-            features = coords.get("features", [])
-            if features:
-                geom = features[0].get("geometry", {})
-                c = geom.get("coordinates", [])
-                if len(c) >= 2:
-                    lon, lat = c[0], c[1]
+            lat, lon = _extract_well_coordinates(data)
             wells.append({
                 "id": r.get("id"),
                 "name": data.get("FacilityName", "Unknown"),
@@ -624,15 +659,7 @@ async def osdu_find_wells_near_survey(request: FindWellsNearSurveyRequest) -> Di
         wells = []
         for r in result.results:
             data = r.get("data", {})
-            spatial = data.get("SpatialLocation", {})
-            coords = spatial.get("Wgs84Coordinates", {})
-            lat, lon = None, None
-            features = coords.get("features", [])
-            if features:
-                geom = features[0].get("geometry", {})
-                c = geom.get("coordinates", [])
-                if len(c) >= 2:
-                    lon, lat = c[0], c[1]
+            lat, lon = _extract_well_coordinates(data)
             if lat and lon:
                 wells.append({
                     "id": r.get("id"),
