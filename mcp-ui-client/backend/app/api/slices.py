@@ -33,6 +33,7 @@ class SliceRequest(BaseModel):
     slice_type: Literal["inline", "crossline", "time"]
     value: int
     colormap: str = "seismic"
+    well_name: Optional[str] = None  # Overlay formation tops from this well
 
 
 class SliceResponse(BaseModel):
@@ -107,22 +108,26 @@ async def extract_slice(request: SliceRequest):
                 "survey_id": request.survey_id,
                 "inline_number": request.value,
                 "colormap": request.colormap,
-                "send_to_claude": True  # Required to get image data
+                "send_to_claude": True,
             }
         elif request.slice_type == "crossline":
             args = {
                 "survey_id": request.survey_id,
                 "crossline_number": request.value,
                 "colormap": request.colormap,
-                "send_to_claude": True  # Required to get image data
+                "send_to_claude": True,
             }
         else:  # time
             args = {
                 "survey_id": request.survey_id,
                 "time_value": request.value,
                 "colormap": request.colormap,
-                "send_to_claude": True  # Required to get image data
+                "send_to_claude": True,
             }
+
+        # Add well_name for formation top overlay
+        if request.well_name:
+            args["well_name"] = request.well_name
         
         # Call MCP tool directly
         result = await mcp_client.call_tool(tool_name, args)

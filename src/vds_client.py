@@ -1778,14 +1778,17 @@ class VDSClient:
             # Compress if needed
             img_bytes = visualizer.compress_image(img_bytes, max_size_kb=800)
 
-            return {
+            result = {
                 **extraction_result,
                 "image_data": img_bytes,
                 "image_format": "PNG",
                 "image_size_kb": len(img_bytes) / 1024,
                 "colormap": colormap,
-                "clip_percentile": clip_percentile
+                "clip_percentile": clip_percentile,
             }
+            if formation_tops:
+                result["formation_tops_count"] = len(formation_tops)
+            return result
 
         except Exception as e:
             logger.error(

@@ -1420,7 +1420,7 @@ The tool combines survey analysis with documentation to provide personalized adv
                             import httpx as _httpx
                             async with _httpx.AsyncClient(timeout=30) as _c:
                                 _r = await _c.post(
-                                    "http://localhost:8000/api/tools/osdu/get-well-info",
+                                    "http://host.docker.internal:8000/api/tools/osdu/get-well-info",
                                     json={"well_name": well_name},
                                 )
                                 if _r.status_code == 200:
@@ -1431,7 +1431,7 @@ The tool combines survey analysis with documentation to provide personalized adv
                                     checkshot_data = []
                                     try:
                                         _r_cs = await _c.post(
-                                            "http://localhost:8000/api/tools/osdu/get-well-checkshots",
+                                            "http://host.docker.internal:8000/api/tools/osdu/get-well-checkshots",
                                             json={"well_name": well_name},
                                         )
                                         if _r_cs.status_code == 200:
@@ -1485,14 +1485,14 @@ The tool combines survey analysis with documentation to provide personalized adv
                             "survey_id": result["survey_id"],
                             "inline_number": result["inline_number"],
                             "dimensions": result.get("dimensions", {}),
-                            # Include ranges for 3D positioning
                             "inline_range": result.get("inline_range"),
                             "crossline_range": result.get("crossline_range"),
                             "sample_range": result.get("sample_range"),
                             "statistics": stats,
                             "colormap": result["colormap"],
                             "image_size_kb": result["image_size_kb"],
-                            "image_format": result.get("image_format", "PNG")
+                            "image_format": result.get("image_format", "PNG"),
+                            "formation_tops_count": result.get("formation_tops_count", 0),
                         }
 
                         if send_to_claude:
