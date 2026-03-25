@@ -158,7 +158,7 @@ class SeismicVisualizer:
 
         # Labels and title
         ax.set_xlabel('Crossline', fontsize=12, fontweight='bold')
-        ax.set_ylabel('Time/Depth (samples)', fontsize=12, fontweight='bold')
+        ax.set_ylabel('TWT (ms)', fontsize=12, fontweight='bold')
 
         if title:
             ax.set_title(title, fontsize=14, fontweight='bold')
@@ -232,7 +232,7 @@ class SeismicVisualizer:
         )
 
         ax.set_xlabel('Crossline', fontsize=12, fontweight='bold')
-        ax.set_ylabel('Time/Depth (samples)', fontsize=12, fontweight='bold')
+        ax.set_ylabel('TWT (ms)', fontsize=12, fontweight='bold')
 
         if title:
             ax.set_title(title, fontsize=14, fontweight='bold')
@@ -294,17 +294,17 @@ class SeismicVisualizer:
                 ax.plot(
                     [track_x, track_x],
                     [sample_range[0], sample_range[1]],
-                    color='#00E5FF', linewidth=1.5, alpha=0.5, zorder=5,
+                    color='#00FF00', linewidth=2.0, alpha=0.7, zorder=5,
                 )
 
                 # Well name label at top
                 ax.text(
                     track_x, sample_range[0] + time_span * 0.01,
                     well_label,
-                    fontsize=7, color='#00E5FF', fontweight='bold',
+                    fontsize=8, color='#00FF00', fontweight='bold',
                     ha='center', va='top', zorder=7,
-                    bbox=dict(boxstyle='round,pad=0.2', facecolor='#0d1117', alpha=0.85,
-                              edgecolor='#00E5FF', linewidth=0.5),
+                    bbox=dict(boxstyle='round,pad=0.25', facecolor='black', alpha=0.9,
+                              edgecolor='#00FF00', linewidth=0.8),
                 )
 
                 # Stagger label positions to avoid overlap
@@ -328,7 +328,7 @@ class SeismicVisualizer:
                     ax.plot(
                         [track_x - tick_half, track_x + tick_half],
                         [twt, twt],
-                        color='#00E5FF', linewidth=1.2, alpha=0.9, zorder=6,
+                        color='#00FF00', linewidth=1.8, alpha=1.0, zorder=6,
                     )
 
                     # Leader line and label
@@ -346,15 +346,15 @@ class SeismicVisualizer:
                         ax.plot(
                             [leader_end, label_x],
                             [twt, label_y],
-                            color='#00E5FF', linewidth=0.4, alpha=0.4, zorder=5,
+                            color='#00FF00', linewidth=0.4, alpha=0.4, zorder=5,
                         )
 
                     ax.text(
                         label_x, label_y, top["name"],
-                        fontsize=6, color='white', fontweight='bold',
+                        fontsize=6.5, color='#00FF00', fontweight='bold',
                         ha=ha, va='center', zorder=7,
-                        bbox=dict(boxstyle='round,pad=0.15', facecolor='#0d1117',
-                                  alpha=0.8, edgecolor='#00E5FF', linewidth=0.3),
+                        bbox=dict(boxstyle='round,pad=0.2', facecolor='black',
+                                  alpha=0.85, edgecolor='#00FF00', linewidth=0.5),
                     )
 
         plt.tight_layout()
@@ -413,7 +413,7 @@ class SeismicVisualizer:
 
         # Labels and title
         ax.set_xlabel('Inline', fontsize=12, fontweight='bold')
-        ax.set_ylabel('Time/Depth (samples)', fontsize=12, fontweight='bold')
+        ax.set_ylabel('TWT (ms)', fontsize=12, fontweight='bold')
 
         if title:
             ax.set_title(title, fontsize=14, fontweight='bold')
