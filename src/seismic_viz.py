@@ -99,6 +99,39 @@ class SeismicColorMaps:
         return LinearSegmentedColormap.from_list('petrel', colors)
 
 
+def convert_log_to_twt(
+    depths: List[float],
+    values: List[float],
+    checkshots: List[Dict[str, float]],
+) -> Tuple[List[float], List[float]]:
+    """Convert a log curve from measured depth to TWT.
+
+    Filters out NaN values and depths that can't be converted.
+
+    Args:
+        depths: MD values for each log sample
+        values: Curve values at each depth
+        checkshots: MD/TWT pairs for depth-to-time conversion
+
+    Returns:
+        (twt_values, filtered_curve_values) — parallel lists
+    """
+    if not checkshots or not depths:
+        return [], []
+
+    twt_out = []
+    val_out = []
+    for md, val in zip(depths, values):
+        if np.isnan(val) or val is None:
+            continue
+        twt = convert_md_to_twt(md, checkshots)
+        if twt is not None:
+            twt_out.append(twt)
+            val_out.append(val)
+
+    return twt_out, val_out
+
+
 class SeismicVisualizer:
     """Generate seismic images for MCP display"""
 
@@ -197,6 +230,7 @@ class SeismicVisualizer:
         crossline_range: Tuple[int, int],
         sample_range: Tuple[int, int],
         formation_tops: Optional[List[Dict[str, Any]]] = None,
+        log_curve: Optional[Dict[str, Any]] = None,
         colormap: str = 'seismic',
         title: Optional[str] = None,
         clip_percentile: float = 99.0,
@@ -356,6 +390,63 @@ class SeismicVisualizer:
                         bbox=dict(boxstyle='round,pad=0.2', facecolor='black',
                                   alpha=0.85, edgecolor='#00FF00', linewidth=0.5),
                     )
+
+        # Draw log curve as filled wiggle at the well's crossline position
+        if log_curve and log_curve.get("twt_values") and log_curve.get("curve_values"):
+            twt_arr = np.array(log_curve["twt_values"])
+            val_arr = np.array(log_curve["curve_values"])
+
+            if len(twt_arr) > 0 and len(val_arr) > 0:
+                well_xl = log_curve.get("well_crossline")
+                curve_name = log_curve.get("name", "Log")
+
+                if well_xl is None:
+                    well_xl = crossline_range[1] - (crossline_range[1] - crossline_range[0]) * 0.02
+
+                xl_span = crossline_range[1] - crossline_range[0]
+
+                # Normalize curve values to crossline units for display width
+                # The curve occupies ~8% of the crossline range on each side
+                display_width = xl_span * 0.08
+                val_min = np.nanmin(val_arr)
+                val_max = np.nanmax(val_arr)
+                val_range = val_max - val_min if val_max > val_min else 1.0
+
+                # Map curve values to crossline offset from well position
+                normalized = (val_arr - val_min) / val_range  # 0 to 1
+                xl_positions = well_xl - display_width + normalized * (2 * display_width)
+
+                # GR convention: sand (low) = yellow, shale (high) = gray
+                # Threshold at midpoint of the curve range
+                threshold_xl = well_xl  # midpoint = well position
+
+                # Fill sand side (low values, left of well) yellow
+                ax.fill_betweenx(
+                    twt_arr, well_xl, xl_positions,
+                    where=(xl_positions < threshold_xl),
+                    facecolor='#FFD700', alpha=0.5, zorder=4,
+                    interpolate=True,
+                )
+
+                # Fill shale side (high values, right of well) gray
+                ax.fill_betweenx(
+                    twt_arr, well_xl, xl_positions,
+                    where=(xl_positions >= threshold_xl),
+                    facecolor='#808080', alpha=0.5, zorder=4,
+                    interpolate=True,
+                )
+
+                # Draw the curve line itself
+                ax.plot(xl_positions, twt_arr, color='black', linewidth=0.5, alpha=0.7, zorder=5)
+
+                # Curve name label at the top
+                ax.text(
+                    well_xl, sample_range[0] + (sample_range[1] - sample_range[0]) * 0.04,
+                    curve_name,
+                    fontsize=6, color='white', fontweight='bold',
+                    ha='center', va='top', zorder=7,
+                    bbox=dict(boxstyle='round,pad=0.15', facecolor='black', alpha=0.7),
+                )
 
         plt.tight_layout()
         img_bytes = self._fig_to_bytes(fig)

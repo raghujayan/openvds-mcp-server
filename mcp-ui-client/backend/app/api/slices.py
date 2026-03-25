@@ -34,6 +34,7 @@ class SliceRequest(BaseModel):
     value: int
     colormap: str = "seismic"
     well_name: Optional[str] = None  # Overlay formation tops from this well
+    log_curve_name: Optional[str] = None  # Log curve to display (e.g., GR, RHOB)
 
 
 class SliceResponse(BaseModel):
@@ -128,6 +129,8 @@ async def extract_slice(request: SliceRequest):
         # Add well_name for formation top overlay
         if request.well_name:
             args["well_name"] = request.well_name
+        if request.log_curve_name:
+            args["log_curve_name"] = request.log_curve_name
         
         # Call MCP tool directly
         result = await mcp_client.call_tool(tool_name, args)

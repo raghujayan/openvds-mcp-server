@@ -1651,6 +1651,7 @@ class VDSClient:
         colormap: str = 'seismic',
         clip_percentile: float = 99.0,
         formation_tops: Optional[List[Dict[str, Any]]] = None,
+        log_curve: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Extract inline and generate seismic image
@@ -1660,6 +1661,7 @@ class VDSClient:
             inline_number: Inline number to extract
             sample_range: Optional [start, end] sample range
             formation_tops: Optional list of {"name": str, "twt_ms": float} for overlay
+            log_curve: Optional dict with name, twt_values, curve_values, well_crossline
             colormap: 'seismic' (red-white-blue), 'gray', or 'petrel'
             clip_percentile: Amplitude clipping percentile (default 99%)
 
@@ -1755,13 +1757,14 @@ class VDSClient:
 
             # Generate visualization (with formation top overlays if provided)
             visualizer = get_visualizer()
-            if formation_tops:
+            if formation_tops or log_curve:
                 img_bytes = visualizer.create_inline_image_with_overlays(
                     data=buffer,
                     inline_number=inline_number,
                     crossline_range=tuple(survey["crossline_range"]),
                     sample_range=tuple(sample_range),
                     formation_tops=formation_tops,
+                    log_curve=log_curve,
                     colormap=colormap,
                     clip_percentile=clip_percentile,
                 )

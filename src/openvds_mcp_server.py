@@ -497,7 +497,11 @@ ALWAYS specify units or explicitly state (unitless) in all responses!""",
                             },
                             "well_name": {
                                 "type": "string",
-                                "description": "Optional well name to overlay formation tops on the section (e.g., '15/9-F-11 B'). Fetches markers from OSDU and draws labeled horizontal lines at formation TWT positions."
+                                "description": "Optional well name to overlay formation tops on the section (e.g., '15/9-F-11 B'). Fetches markers from OSDU and draws tick marks at the well's real crossline position."
+                            },
+                            "log_curve_name": {
+                                "type": "string",
+                                "description": "Optional log curve to display alongside the well trajectory (e.g., 'GR', 'RHOB', 'DT'). Requires well_name. Draws filled wiggle at the well position — sand/shale fill for GR."
                             }
                         },
                         "required": ["survey_id", "inline_number"]
@@ -1517,7 +1521,35 @@ The tool combines survey analysis with documentation to provide personalized adv
                                                 t["_well_crossline"] = well_xl
                                                 t["_well_name"] = well_name
 
-                                            logger.info(f"Re-extracting with {len(tops_twt)} formation tops from {well_name} (XL={well_xl})")
+                                            # Fetch log curve data if requested
+                                            log_curve_data = None
+                                            log_curve_name = arguments.get("log_curve_name")
+                                            if log_curve_name and well_xl is not None and checkshot_data:
+                                                try:
+                                                    _r_log = await _c.post(
+                                                        "http://host.docker.internal:8000/api/tools/osdu/get-well-logs",
+                                                        json={"well_name": well_name, "curves": [log_curve_name]},
+                                                    )
+                                                    if _r_log.status_code == 200:
+                                                        log_resp = _r_log.json()
+                                                        if log_resp.get("curves") and "DEPTH" in log_resp["curves"] and log_curve_name in log_resp["curves"]:
+                                                            from seismic_viz import convert_log_to_twt
+                                                            depths = log_resp["curves"]["DEPTH"]
+                                                            values = log_resp["curves"][log_curve_name]
+                                                            twt_vals, curve_vals = convert_log_to_twt(depths, values, checkshot_data)
+                                                            if twt_vals:
+                                                                log_curve_data = {
+                                                                    "name": log_curve_name,
+                                                                    "twt_values": twt_vals,
+                                                                    "curve_values": curve_vals,
+                                                                    "well_crossline": well_xl,
+                                                                    "well_name": well_name,
+                                                                }
+                                                                logger.info(f"Fetched {len(twt_vals)} {log_curve_name} samples for {well_name}")
+                                                except Exception as log_err:
+                                                    logger.warning(f"Could not fetch log curve {log_curve_name}: {log_err}")
+
+                                            logger.info(f"Re-extracting with {len(tops_twt)} formation tops from {well_name} (XL={well_xl}, log={log_curve_name})")
                                             result = await self.vds_client.extract_inline_image(
                                                 arguments["survey_id"],
                                                 arguments["inline_number"],
@@ -1525,6 +1557,7 @@ The tool combines survey analysis with documentation to provide personalized adv
                                                 arguments.get("colormap", "seismic"),
                                                 arguments.get("clip_percentile", 99.0),
                                                 formation_tops=tops_twt,
+                                                log_curve=log_curve_data,
                                             )
                         except Exception as e:
                             logger.warning(f"Failed to fetch formation tops for {well_name}: {e}")
