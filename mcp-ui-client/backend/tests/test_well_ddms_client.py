@@ -150,5 +150,6 @@ class TestRecordBuilding:
             ],
         )
         osdu = record.to_osdu_record(PARTITION)
-        assert len(osdu["data"]["Markers"]) == 2
-        assert osdu["data"]["Markers"][0]["MarkerName"] == "Utsira Fm. Top"
+        markers = osdu["data"]["Markers"]
+        assert len(markers) == 2
+        assert markers[0]["MarkerName"] == "Utsira Fm. Top"
