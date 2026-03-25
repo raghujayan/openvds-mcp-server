@@ -45,6 +45,11 @@ from .osdu_tools import (
     ListWellsRequest, GetWellInfoRequest, GetWellLogsRequest, FindWellsNearSurveyRequest,
 )
 
+from ..data_source_mode import (
+    get_data_source_mode, set_data_source_mode,
+    is_tool_allowed, get_mode_system_prompt,
+)
+
 logger = logging.getLogger("chat-api")
 from ..models.chat import (
     ChatRequest,
@@ -58,6 +63,20 @@ from ..models.chat import (
 
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+@router.get("/data-source-mode")
+async def get_mode():
+    """Get current data source mode."""
+    return {"mode": get_data_source_mode()}
+
+
+@router.put("/data-source-mode")
+async def set_mode(request: dict):
+    """Set data source mode. Forces new conversation on frontend."""
+    mode = request.get("mode", "osdu")
+    set_data_source_mode(mode)
+    return {"mode": mode, "message": f"Data source mode set to {mode}. Start a new conversation."}
 
 
 def convert_to_anthropic_messages(messages: List[ChatMessage]) -> List[Dict[str, Any]]:
@@ -452,6 +471,10 @@ OSDU TIPS:
 - Seismic datasets in SDMS can be accessed via OpenVDS sd:// protocol
 - Activity records enable full lineage tracking of AI-assisted workflows"""
 
+        # Append data source mode constraint to system prompt
+        current_mode = get_data_source_mode()
+        system_prompt += get_mode_system_prompt(current_mode)
+
         if request.stream:
             # Streaming response with tool calling
             async def event_generator():
@@ -615,8 +638,16 @@ OSDU TIPS:
                                 }
 
                                 try:
+                                    # Check data source mode gating
+                                    survey_id = tool_input.get("survey_id", "")
+                                    if not is_tool_allowed(tool_name, current_mode, survey_id=survey_id):
+                                        result = {
+                                            "error": f"Tool '{tool_name}' not available in {current_mode.upper()} mode. "
+                                                     f"Switch to {'OSDU' if current_mode == 'local' else 'Local'} or Mixed mode to use this tool."
+                                        }
+                                        logger.info(f"Tool {tool_name} blocked by {current_mode} mode")
                                     # Check if this is a ScaleOut tool
-                                    if tool_name.startswith("scaleout_"):
+                                    elif tool_name.startswith("scaleout_"):
                                         logger.info(f"[BEFORE] About to call ScaleOut tool: {tool_name}")
                                         result = await execute_scaleout_tool(tool_name, tool_input)
                                         logger.info(f"[AFTER] ScaleOut tool {tool_name} returned result")

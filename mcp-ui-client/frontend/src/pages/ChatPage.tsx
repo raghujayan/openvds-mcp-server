@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Box, Map, Zap, Settings } from 'lucide-react';
+import { Box, Map, Zap, Settings, Database, HardDrive, Layers } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
 import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal } from '../components';
@@ -22,6 +22,10 @@ const API_BASE = 'http://localhost:8000';
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [dataSourceMode, setDataSourceMode] = useState<'osdu' | 'local' | 'mixed'>(() => {
+    return (localStorage.getItem('geoagent_data_source_mode') as 'osdu' | 'local' | 'mixed') || 'osdu';
+  });
+  const [showModeDropdown, setShowModeDropdown] = useState(false);
   // Render ChatPage (silent)
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -1416,10 +1420,62 @@ export default function ChatPage() {
 
           {/* Right Side: Profile Selector + ScaleOut Config + Status Button */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            {/* Data Source Mode Selector */}
+            <div style={{ position: 'relative' }}>
+              <button
+                onClick={() => setShowModeDropdown(!showModeDropdown)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px',
+                  padding: '6px 12px', borderRadius: '6px',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  backgroundColor: dataSourceMode === 'osdu' ? '#1976d2' : dataSourceMode === 'local' ? '#2e7d32' : '#ed6c02',
+                  color: '#fff', fontSize: '13px', fontWeight: 500, cursor: 'pointer',
+                }}
+              >
+                {dataSourceMode === 'osdu' ? <Database size={14} /> : dataSourceMode === 'local' ? <HardDrive size={14} /> : <Layers size={14} />}
+                {dataSourceMode.toUpperCase()}
+              </button>
+              {showModeDropdown && (
+                <div style={{
+                  position: 'absolute', top: '100%', right: 0, marginTop: '4px', zIndex: 1000,
+                  backgroundColor: '#2c323a', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '8px',
+                  padding: '4px', minWidth: '160px',
+                }}>
+                  {(['osdu', 'local', 'mixed'] as const).map(mode => (
+                    <button
+                      key={mode}
+                      onClick={() => {
+                        if (mode !== dataSourceMode) {
+                          if (messages.length > 0 && !confirm('Changing data source will start a new conversation. Continue?')) return;
+                          setDataSourceMode(mode);
+                          localStorage.setItem('geoagent_data_source_mode', mode);
+                          fetch('http://localhost:8000/api/chat/data-source-mode', {
+                            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ mode }),
+                          });
+                          setMessages([]);
+                        }
+                        setShowModeDropdown(false);
+                      }}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
+                        padding: '8px 12px', border: 'none', borderRadius: '6px',
+                        backgroundColor: mode === dataSourceMode ? 'rgba(25,118,210,0.2)' : 'transparent',
+                        color: '#cedfe7', fontSize: '13px', cursor: 'pointer', textAlign: 'left',
+                      }}
+                    >
+                      {mode === 'osdu' ? <Database size={14} /> : mode === 'local' ? <HardDrive size={14} /> : <Layers size={14} />}
+                      {mode === 'osdu' ? 'OSDU' : mode === 'local' ? 'Local' : 'Mixed'}
+                      {mode === dataSourceMode && ' ✓'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <VDSProfileSelector
               onProfileChange={(profile) => {
                 console.log('Switched to VDS profile:', profile.name);
-                // Optionally show a notification or refresh surveys
               }}
             />
 
