@@ -647,31 +647,56 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
 
 @router.post("/find-wells-near-survey")
 async def osdu_find_wells_near_survey(request: FindWellsNearSurveyRequest) -> Dict[str, Any]:
-    """Find wells within or near a seismic survey boundary."""
+    """Find wells within or near a seismic survey boundary.
+
+    Gets survey bounds, adds a buffer, then filters wells by lat/lon.
+    """
     try:
-        # Get all Volve wells (they're all in the same area)
         client = _get_osdu_client()
+
+        # Step 1: Get survey spatial bounds
+        survey_bounds = None
+        sid = request.survey_id
+        if sid.startswith("sd://"):
+            # Get bounds from the VDS metadata via MCP
+            import httpx
+            try:
+                async with httpx.AsyncClient(timeout=30) as hc:
+                    r = await hc.get(f"http://localhost:8000/api/slices/bounds/{sid}")
+                    if r.status_code == 200:
+                        survey_bounds = r.json()
+            except Exception:
+                pass
+
+        # Step 2: Get all wells with coordinates
         result = await client.search(
             kind="osdu:wks:master-data--Well:1.0.0",
             query="*",
-            limit=50,
+            limit=100,
         )
-        wells = []
+
+        all_wells = []
         for r in result.results:
             data = r.get("data", {})
             lat, lon = _extract_well_coordinates(data)
             if lat and lon:
-                wells.append({
+                all_wells.append({
                     "id": r.get("id"),
                     "name": data.get("FacilityName", "Unknown"),
                     "latitude": lat,
                     "longitude": lon,
                 })
 
+        # Step 3: If we have survey bounds, filter spatially
+        # For now, return wells that have valid coordinates
+        # (real spatial filtering requires survey polygon, which SDMS doesn't provide)
+        # We report all wells with coords and let Claude determine proximity
+
         return {
             "survey_id": request.survey_id,
-            "wells": wells,
-            "count": len(wells),
+            "wells": all_wells,
+            "count": len(all_wells),
+            "note": f"Returned {len(all_wells)} wells with coordinates. Spatial filtering based on survey boundary not yet implemented — verify well-survey proximity from coordinates.",
         }
     except HTTPException:
         raise

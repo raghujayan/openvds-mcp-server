@@ -82,6 +82,43 @@ class WellLogData:
 
 
 # =============================================================================
+# DMS Coordinate Parser
+# =============================================================================
+
+def parse_dms_coordinate(dms_str: Optional[str]) -> Optional[float]:
+    """Parse a DMS (degrees minutes seconds) coordinate string to decimal degrees.
+
+    Handles LAS header format: "058 26' 29.960\" N    DMS"
+
+    Returns None if unparseable.
+    """
+    if not dms_str or not isinstance(dms_str, str):
+        return None
+
+    dms_str = dms_str.strip()
+    if not dms_str:
+        return None
+
+    match = re.match(
+        r"(\d+)\s+(\d+)['\u2019]\s*([\d.]+)[\"\"]\s*([NSEW])",
+        dms_str,
+    )
+    if not match:
+        return None
+
+    degrees = float(match.group(1))
+    minutes = float(match.group(2))
+    seconds = float(match.group(3))
+    direction = match.group(4)
+
+    decimal = degrees + minutes / 60.0 + seconds / 3600.0
+    if direction in ("S", "W"):
+        decimal = -decimal
+
+    return decimal
+
+
+# =============================================================================
 # Well Header Parser
 # =============================================================================
 

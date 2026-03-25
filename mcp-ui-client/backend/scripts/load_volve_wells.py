@@ -333,7 +333,13 @@ async def main():
             if well_name not in wellbore_ids:
                 print(f"    Creating parent records for {well_name}...")
                 try:
-                    lat, lon = transform_coordinates(435049.1, 6478568.2)  # Volve field center
+                    # Use REAL coordinates from LAS header — never fake
+                    from app.well_data_parser import parse_dms_coordinate
+                    lat = parse_dms_coordinate(log_data.latitude)
+                    lon = parse_dms_coordinate(log_data.longitude)
+                    if not lat or not lon:
+                        print(f"      ⚠ {well_name}: no coordinates in LAS header — skipping")
+                        continue
                     w_record = WellRecord(name=well_name, latitude=lat, longitude=lon)
                     w_result = await client.create_well(w_record)
                     w_id = w_result.get("versioned_id", w_result.get("id"))
