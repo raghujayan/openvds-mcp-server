@@ -248,9 +248,12 @@ class SeismicVisualizer:
                 verticalalignment='top',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
-        # Draw formation top overlays (Petrel-style: right-margin labels with leader lines)
+        # Draw formation top markers in a right-side track (well column style)
+        # NOTE: Without survey CRS, we cannot determine the well's exact crossline
+        # position. Formation tops are shown as depth markers in a dedicated track
+        # on the right side of the section — not as lines across the seismic.
         if formation_tops:
-            # Filter to major formations only (first occurrence of each base name)
+            # Filter to major formations
             seen = set()
             major_tops = []
             skip_keywords = ["Base", "Sand VOLVE"]
@@ -265,66 +268,67 @@ class SeismicVisualizer:
                 if base in seen or any(kw in name for kw in skip_keywords):
                     continue
                 seen.add(base)
-                # Clean up name for display
                 short_name = name.replace(" Top", "").replace(" GP", " Gp").strip()
                 major_tops.append({"name": short_name, "twt_ms": twt})
 
             major_tops.sort(key=lambda t: t["twt_ms"])
-            if len(major_tops) > 10:
-                major_tops = major_tops[:10]
+            if len(major_tops) > 12:
+                major_tops = major_tops[:12]
 
-            # Stagger labels: compute non-overlapping Y positions for labels
-            time_span = sample_range[1] - sample_range[0]
-            min_label_gap = time_span * 0.035  # minimum 3.5% of time range between labels
-            label_positions = []
-            for top in major_tops:
-                desired_y = top["twt_ms"]
-                # Push down if too close to previous label
-                if label_positions and (desired_y - label_positions[-1]) < min_label_gap:
-                    desired_y = label_positions[-1] + min_label_gap
-                label_positions.append(desired_y)
+            if major_tops:
+                # Draw a well track strip on the right edge of the section
+                xl_range = crossline_range[1] - crossline_range[0]
+                track_x = crossline_range[1] - xl_range * 0.02  # right edge
+                time_span = sample_range[1] - sample_range[0]
 
-            # Color palette: high contrast against seismic (cyan/green tones)
-            line_color = '#00E5FF'      # bright cyan — visible against red, blue, and white
-            label_bg = '#1a1a2e'        # dark navy background
-            label_text = '#00E5FF'      # cyan text matches line
-
-            xl_max = crossline_range[1]
-            xl_range = crossline_range[1] - crossline_range[0]
-
-            for i, top in enumerate(major_tops):
-                twt = top["twt_ms"]
-                label_y = label_positions[i]
-                name = top["name"]
-
-                # Solid thin line across seismic (only right 85% to leave room for labels)
+                # Vertical well line
                 ax.plot(
-                    [crossline_range[0], xl_max - xl_range * 0.18],
-                    [twt, twt],
-                    color=line_color, linewidth=0.7, alpha=0.6, zorder=5,
-                    solid_capstyle='butt',
+                    [track_x, track_x],
+                    [sample_range[0], sample_range[1]],
+                    color='#00E5FF', linewidth=1.2, alpha=0.4, zorder=5,
                 )
 
-                # Small tick mark at the right edge connecting line to label
-                ax.plot(
-                    [xl_max - xl_range * 0.18, xl_max - xl_range * 0.16],
-                    [twt, label_y],
-                    color=line_color, linewidth=0.5, alpha=0.5, zorder=5,
-                )
+                # Stagger label positions to avoid overlap
+                min_gap = time_span * 0.032
+                label_ys = []
+                for top in major_tops:
+                    y = top["twt_ms"]
+                    if label_ys and (y - label_ys[-1]) < min_gap:
+                        y = label_ys[-1] + min_gap
+                    label_ys.append(y)
 
-                # Label in right margin area
-                ax.text(
-                    xl_max - xl_range * 0.15,
-                    label_y,
-                    f'{name}',
-                    fontsize=6.5, color=label_text, fontweight='bold',
-                    ha='left', va='center', zorder=6,
-                    bbox=dict(
-                        boxstyle='round,pad=0.2',
-                        facecolor=label_bg, alpha=0.75,
-                        edgecolor=line_color, linewidth=0.3,
-                    ),
-                )
+                for i, top in enumerate(major_tops):
+                    twt = top["twt_ms"]
+                    label_y = label_ys[i]
+
+                    # Horizontal tick on the well track
+                    ax.plot(
+                        [track_x - xl_range * 0.015, track_x + xl_range * 0.005],
+                        [twt, twt],
+                        color='#00E5FF', linewidth=1.0, alpha=0.8, zorder=6,
+                    )
+
+                    # Leader line from tick to staggered label
+                    if abs(label_y - twt) > 1:
+                        ax.plot(
+                            [track_x + xl_range * 0.005, track_x + xl_range * 0.015],
+                            [twt, label_y],
+                            color='#00E5FF', linewidth=0.4, alpha=0.4, zorder=5,
+                        )
+
+                    # Label
+                    ax.text(
+                        track_x + xl_range * 0.018,
+                        label_y,
+                        top["name"],
+                        fontsize=6, color='white', fontweight='bold',
+                        ha='left', va='center', zorder=7,
+                        bbox=dict(
+                            boxstyle='round,pad=0.15',
+                            facecolor='#0d1117', alpha=0.8,
+                            edgecolor='#00E5FF', linewidth=0.3,
+                        ),
+                    )
 
         plt.tight_layout()
         img_bytes = self._fig_to_bytes(fig)
