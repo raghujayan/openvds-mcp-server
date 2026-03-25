@@ -103,15 +103,18 @@ def convert_log_to_twt(
     depths: List[float],
     values: List[float],
     checkshots: List[Dict[str, float]],
+    twt_range: Optional[Tuple[float, float]] = None,
 ) -> Tuple[List[float], List[float]]:
     """Convert a log curve from measured depth to TWT.
 
-    Filters out NaN values and depths that can't be converted.
+    Filters out NaN values, depths that can't be converted,
+    and optionally restricts to a TWT display range.
 
     Args:
         depths: MD values for each log sample
         values: Curve values at each depth
         checkshots: MD/TWT pairs for depth-to-time conversion
+        twt_range: Optional (min_twt, max_twt) to filter to seismic display window
 
     Returns:
         (twt_values, filtered_curve_values) — parallel lists
@@ -125,9 +128,13 @@ def convert_log_to_twt(
         if np.isnan(val) or val is None:
             continue
         twt = convert_md_to_twt(md, checkshots)
-        if twt is not None:
-            twt_out.append(twt)
-            val_out.append(val)
+        if twt is None:
+            continue
+        # Filter to seismic display range if provided
+        if twt_range and (twt < twt_range[0] or twt > twt_range[1]):
+            continue
+        twt_out.append(twt)
+        val_out.append(val)
 
     return twt_out, val_out
 

@@ -1536,7 +1536,10 @@ The tool combines survey analysis with documentation to provide personalized adv
                                                             from seismic_viz import convert_log_to_twt
                                                             depths = log_resp["curves"]["DEPTH"]
                                                             values = log_resp["curves"][log_curve_name]
-                                                            twt_vals, curve_vals = convert_log_to_twt(depths, values, checkshot_data)
+                                                            # Filter log to seismic display range
+                                                            sample_range = result.get("sample_range", [0, 99999])
+                                                            twt_range = (sample_range[0], sample_range[1]) if sample_range else None
+                                                            twt_vals, curve_vals = convert_log_to_twt(depths, values, checkshot_data, twt_range=twt_range)
                                                             if twt_vals:
                                                                 log_curve_data = {
                                                                     "name": log_curve_name,

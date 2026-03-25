@@ -627,13 +627,18 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
             df = df[(df["DEPTH"] >= request.depth_range[0]) & (df["DEPTH"] <= request.depth_range[1])]
 
         # Convert to JSON-friendly format
-        # Subsample to ~2000 points evenly across the full depth range
-        # (not truncate — truncation loses the deep section entirely)
-        max_samples = 2000
+        # Subsample evenly if dataset is large — target ~1 sample per 0.5m depth
+        # (seismic display resolution is typically 2-4ms ≈ 2-5m, so 0.5m is sufficient)
         curves = {}
-        if len(df) > max_samples:
-            step = max(1, len(df) // max_samples)
-            df_sampled = df.iloc[::step]
+        if len(df) > 0 and "DEPTH" in df.columns:
+            depth_range = df["DEPTH"].max() - df["DEPTH"].min()
+            target_interval = 0.5  # meters — sufficient for seismic-scale display
+            target_samples = max(100, int(depth_range / target_interval))
+            if len(df) > target_samples:
+                step = max(1, len(df) // target_samples)
+                df_sampled = df.iloc[::step]
+            else:
+                df_sampled = df
         else:
             df_sampled = df
         for col in df_sampled.columns:
