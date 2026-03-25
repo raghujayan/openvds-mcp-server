@@ -13,10 +13,61 @@ matplotlib.use('Agg')  # Non-interactive backend
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 import logging
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, List
 from PIL import Image
 
 logger = logging.getLogger("seismic-viz")
+
+
+def convert_md_to_twt(
+    md: float,
+    checkshots: List[Dict[str, float]],
+) -> Optional[float]:
+    """Convert measured depth to two-way time using checkshot data.
+
+    Uses linear interpolation between checkshot points.
+    Extrapolates below deepest checkshot using last interval velocity.
+
+    Args:
+        md: Measured depth in meters
+        checkshots: List of {"md": float, "twt": float} pairs, sorted by MD
+
+    Returns:
+        Two-way time in ms, or None if conversion impossible
+    """
+    if not checkshots or md < 0:
+        return None
+
+    # Sort by MD
+    cs = sorted(checkshots, key=lambda x: x["md"])
+
+    # Exact match
+    for c in cs:
+        if abs(c["md"] - md) < 0.01:
+            return c["twt"]
+
+    # Interpolation
+    for i in range(len(cs) - 1):
+        if cs[i]["md"] <= md <= cs[i + 1]["md"]:
+            frac = (md - cs[i]["md"]) / (cs[i + 1]["md"] - cs[i]["md"])
+            return cs[i]["twt"] + frac * (cs[i + 1]["twt"] - cs[i]["twt"])
+
+    # Extrapolation below deepest checkshot
+    if md > cs[-1]["md"] and len(cs) >= 2:
+        # Use velocity from last interval
+        last_dmd = cs[-1]["md"] - cs[-2]["md"]
+        last_dtwt = cs[-1]["twt"] - cs[-2]["twt"]
+        if last_dmd > 0:
+            velocity = last_dmd / last_dtwt  # m per ms
+            extra_md = md - cs[-1]["md"]
+            return cs[-1]["twt"] + extra_md / velocity
+
+    # Above shallowest checkshot
+    if md < cs[0]["md"] and len(cs) >= 2:
+        frac = md / cs[0]["md"] if cs[0]["md"] > 0 else 0
+        return cs[0]["twt"] * frac
+
+    return None
 
 
 class SeismicColorMaps:
@@ -137,6 +188,89 @@ class SeismicVisualizer:
         img_bytes = self._fig_to_bytes(fig)
         plt.close(fig)
 
+        return img_bytes
+
+    def create_inline_image_with_overlays(
+        self,
+        data: np.ndarray,
+        inline_number: int,
+        crossline_range: Tuple[int, int],
+        sample_range: Tuple[int, int],
+        formation_tops: Optional[List[Dict[str, Any]]] = None,
+        colormap: str = 'seismic',
+        title: Optional[str] = None,
+        clip_percentile: float = 99.0,
+    ) -> bytes:
+        """Create inline seismic image with optional formation top overlays.
+
+        Args:
+            data: 2D array [crosslines, samples]
+            inline_number: Inline number for title
+            crossline_range: (min, max) crossline numbers
+            sample_range: (min, max) sample values (time/depth)
+            formation_tops: List of {"name": str, "twt_ms": float} dicts
+            colormap: 'seismic', 'gray', or 'petrel'
+            title: Optional custom title
+            clip_percentile: Percentile for amplitude clipping
+
+        Returns:
+            PNG image as bytes
+        """
+        fig, ax = plt.subplots(figsize=self.figsize, dpi=self.dpi)
+
+        cmap = self._get_colormap(colormap)
+        vmin, vmax = self._calculate_clip_range(data, clip_percentile)
+
+        extent = [
+            crossline_range[0], crossline_range[1],
+            sample_range[1], sample_range[0],
+        ]
+
+        im = ax.imshow(
+            data.T, aspect='auto', cmap=cmap, extent=extent,
+            vmin=vmin, vmax=vmax, interpolation='bilinear',
+        )
+
+        ax.set_xlabel('Crossline', fontsize=12, fontweight='bold')
+        ax.set_ylabel('Time/Depth (samples)', fontsize=12, fontweight='bold')
+
+        if title:
+            ax.set_title(title, fontsize=14, fontweight='bold')
+        else:
+            ax.set_title(f'Inline {inline_number}', fontsize=14, fontweight='bold')
+
+        cbar = plt.colorbar(im, ax=ax, label='Amplitude')
+        cbar.ax.tick_params(labelsize=10)
+        ax.grid(True, alpha=0.3, linestyle='--', linewidth=0.5)
+
+        stats_text = f'Min: {data.min():.2f}\nMax: {data.max():.2f}\nMean: {data.mean():.2f}'
+        ax.text(0.02, 0.98, stats_text, transform=ax.transAxes, fontsize=9,
+                verticalalignment='top',
+                bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+
+        # Draw formation top overlays
+        if formation_tops:
+            for top in formation_tops:
+                twt = top.get("twt_ms")
+                name = top.get("name", "")
+                if twt is None:
+                    continue
+                # Only draw if within the visible sample range
+                if sample_range[0] <= twt <= sample_range[1]:
+                    ax.axhline(y=twt, color='#FFD700', linewidth=1.5,
+                               linestyle='--', alpha=0.9, zorder=5)
+                    ax.text(
+                        crossline_range[1] - (crossline_range[1] - crossline_range[0]) * 0.02,
+                        twt - (sample_range[1] - sample_range[0]) * 0.008,
+                        f' {name} ({twt:.0f}ms)',
+                        fontsize=8, fontweight='bold', color='#FFD700',
+                        ha='right', va='bottom', zorder=6,
+                        bbox=dict(boxstyle='round,pad=0.2', facecolor='black', alpha=0.6),
+                    )
+
+        plt.tight_layout()
+        img_bytes = self._fig_to_bytes(fig)
+        plt.close(fig)
         return img_bytes
 
     def create_crossline_image(

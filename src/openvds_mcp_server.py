@@ -494,6 +494,10 @@ ALWAYS specify units or explicitly state (unitless) in all responses!""",
                                 "type": "boolean",
                                 "description": "Set to true when user wants to SEE images (visual QC, analysis, display). Set to false only for programmatic use where images aren't needed. Default true for conversational use.",
                                 "default": True
+                            },
+                            "well_name": {
+                                "type": "string",
+                                "description": "Optional well name to overlay formation tops on the section (e.g., '15/9-F-11 B'). Fetches markers from OSDU and draws labeled horizontal lines at formation TWT positions."
                             }
                         },
                         "required": ["survey_id", "inline_number"]
@@ -1404,8 +1408,72 @@ The tool combines survey analysis with documentation to provide personalized adv
                         arguments["inline_number"],
                         arguments.get("sample_range"),
                         arguments.get("colormap", "seismic"),
-                        arguments.get("clip_percentile", 99.0)
+                        arguments.get("clip_percentile", 99.0),
+                        formation_tops=arguments.get("_formation_tops"),
                     )
+
+                    # If well_name provided, fetch formation tops from OSDU
+                    # and re-extract with overlays (only using REAL TWT data)
+                    well_name = arguments.get("well_name")
+                    if well_name and "image_data" in result and not arguments.get("_formation_tops"):
+                        try:
+                            import httpx as _httpx
+                            async with _httpx.AsyncClient(timeout=30) as _c:
+                                _r = await _c.post(
+                                    "http://localhost:8000/api/tools/osdu/get-well-info",
+                                    json={"well_name": well_name},
+                                )
+                                if _r.status_code == 200:
+                                    well_data = _r.json()
+                                    raw_tops = well_data.get("formation_tops", [])
+
+                                    # Also fetch checkshot data for MD→TWT conversion
+                                    checkshot_data = []
+                                    try:
+                                        _r_cs = await _c.post(
+                                            "http://localhost:8000/api/tools/osdu/get-well-checkshots",
+                                            json={"well_name": well_name},
+                                        )
+                                        if _r_cs.status_code == 200:
+                                            checkshot_data = _r_cs.json().get("checkshots", [])
+                                    except Exception:
+                                        pass
+
+                                    if raw_tops:
+                                        from seismic_viz import convert_md_to_twt
+                                        tops_twt = []
+                                        skipped = 0
+                                        for t in raw_tops:
+                                            md = t.get("MarkerMeasuredDepth", 0)
+                                            name = t.get("MarkerName", "")
+                                            if not (md > 0 and name):
+                                                continue
+
+                                            # Try checkshot-based conversion (real data)
+                                            twt = None
+                                            if checkshot_data:
+                                                twt = convert_md_to_twt(md, checkshot_data)
+
+                                            if twt is not None:
+                                                tops_twt.append({"name": name, "twt_ms": twt})
+                                            else:
+                                                skipped += 1
+
+                                        if skipped > 0:
+                                            logger.info(f"Skipped {skipped} markers without TWT (no checkshot data)")
+
+                                        if tops_twt:
+                                            logger.info(f"Re-extracting with {len(tops_twt)} formation tops from {well_name}")
+                                            result = await self.vds_client.extract_inline_image(
+                                                arguments["survey_id"],
+                                                arguments["inline_number"],
+                                                arguments.get("sample_range"),
+                                                arguments.get("colormap", "seismic"),
+                                                arguments.get("clip_percentile", 99.0),
+                                                formation_tops=tops_twt,
+                                            )
+                        except Exception as e:
+                            logger.warning(f"Failed to fetch formation tops for {well_name}: {e}")
 
                     # Check privacy consent
                     send_to_claude = arguments.get("send_to_claude", True)

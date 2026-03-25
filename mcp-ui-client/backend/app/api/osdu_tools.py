@@ -645,6 +645,50 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
         return {"error": str(e), "curves": {}}
 
 
+class GetWellCheckshotsRequest(BaseModel):
+    """Get checkshot (MD→TWT) data for a well."""
+    well_name: str = Field(..., description="Well name")
+
+
+@router.post("/get-well-checkshots")
+async def osdu_get_well_checkshots(request: GetWellCheckshotsRequest) -> Dict[str, Any]:
+    """Get checkshot data for depth-to-time conversion.
+
+    Reads from the original parsed checkshot files (real data from Volve).
+    Returns MD/TWT pairs for use in depth-to-time conversion.
+    """
+    try:
+        from pathlib import Path
+        from ..well_data_parser import parse_checkshots
+
+        well_file_map = {
+            "15/9-11": "15_9_11", "15/9-17": "15_9_17", "15/9-4": "15_9_4",
+            "15/9-8": "15_9_8", "15/9-A-15": "15_9_A_15", "15/9-B-6": "15_9_B_6",
+            "15/9-C-2 AH": "15_9_C_2_AH", "15/9-F-11 B": "15_9_F_11_B",
+        }
+
+        prefix = well_file_map.get(request.well_name)
+        if not prefix:
+            return {"error": f"No checkshot data for {request.well_name}", "checkshots": []}
+
+        cs_dir = Path("/Volumes/FATSO/VDS/Equinor/Volve/Fault_Well_Repo/Wells/Well_Checkshots")
+        cs_file = cs_dir / f"{prefix}_Checkshot.txt"
+        if not cs_file.exists():
+            return {"error": f"Checkshot file not found", "checkshots": []}
+
+        entries = parse_checkshots(cs_file)
+        checkshots = [
+            {"md": e.md, "twt": e.twt}
+            for e in entries
+            if e.md > 0 and e.twt is not None and e.twt > 0
+        ]
+
+        return {"well_name": request.well_name, "checkshots": checkshots, "count": len(checkshots)}
+    except Exception as e:
+        logger.error(f"osdu_get_well_checkshots failed: {e}", exc_info=True)
+        return {"error": str(e), "checkshots": []}
+
+
 @router.post("/find-wells-near-survey")
 async def osdu_find_wells_near_survey(request: FindWellsNearSurveyRequest) -> Dict[str, Any]:
     """Find wells within or near a seismic survey boundary.

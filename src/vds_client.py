@@ -1649,7 +1649,8 @@ class VDSClient:
         inline_number: int,
         sample_range: Optional[List[int]] = None,
         colormap: str = 'seismic',
-        clip_percentile: float = 99.0
+        clip_percentile: float = 99.0,
+        formation_tops: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Extract inline and generate seismic image
@@ -1658,6 +1659,7 @@ class VDSClient:
             survey_id: Survey identifier
             inline_number: Inline number to extract
             sample_range: Optional [start, end] sample range
+            formation_tops: Optional list of {"name": str, "twt_ms": float} for overlay
             colormap: 'seismic' (red-white-blue), 'gray', or 'petrel'
             clip_percentile: Amplitude clipping percentile (default 99%)
 
@@ -1751,16 +1753,27 @@ class VDSClient:
             # Wait for completion (async-safe - runs in thread pool)
             await self._safe_wait_for_completion(request)
 
-            # Generate visualization
+            # Generate visualization (with formation top overlays if provided)
             visualizer = get_visualizer()
-            img_bytes = visualizer.create_inline_image(
-                data=buffer,
-                inline_number=inline_number,
-                crossline_range=tuple(survey["crossline_range"]),
-                sample_range=tuple(sample_range),
-                colormap=colormap,
-                clip_percentile=clip_percentile
-            )
+            if formation_tops:
+                img_bytes = visualizer.create_inline_image_with_overlays(
+                    data=buffer,
+                    inline_number=inline_number,
+                    crossline_range=tuple(survey["crossline_range"]),
+                    sample_range=tuple(sample_range),
+                    formation_tops=formation_tops,
+                    colormap=colormap,
+                    clip_percentile=clip_percentile,
+                )
+            else:
+                img_bytes = visualizer.create_inline_image(
+                    data=buffer,
+                    inline_number=inline_number,
+                    crossline_range=tuple(survey["crossline_range"]),
+                    sample_range=tuple(sample_range),
+                    colormap=colormap,
+                    clip_percentile=clip_percentile,
+                )
 
             # Compress if needed
             img_bytes = visualizer.compress_image(img_bytes, max_size_kb=800)
