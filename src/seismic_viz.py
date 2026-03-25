@@ -250,23 +250,50 @@ class SeismicVisualizer:
 
         # Draw formation top overlays
         if formation_tops:
+            # Filter to major formations: keep only first occurrence of each base formation name
+            # Skip repeated occurrences (e.g., "Hugin Fm. VOLVE Top" occurrence 2, 3, 4...)
+            seen_formations = set()
+            major_tops = []
+            # Priority keywords for major formations
+            skip_keywords = ["Base", "Sand VOLVE"]
             for top in formation_tops:
                 twt = top.get("twt_ms")
                 name = top.get("name", "")
-                if twt is None:
+                if twt is None or not name:
                     continue
-                # Only draw if within the visible sample range
-                if sample_range[0] <= twt <= sample_range[1]:
-                    ax.axhline(y=twt, color='#FFD700', linewidth=1.5,
-                               linestyle='--', alpha=0.9, zorder=5)
-                    ax.text(
-                        crossline_range[1] - (crossline_range[1] - crossline_range[0]) * 0.02,
-                        twt - (sample_range[1] - sample_range[0]) * 0.008,
-                        f' {name} ({twt:.0f}ms)',
-                        fontsize=8, fontweight='bold', color='#FFD700',
-                        ha='right', va='bottom', zorder=6,
-                        bbox=dict(boxstyle='round,pad=0.2', facecolor='black', alpha=0.6),
-                    )
+                if not (sample_range[0] <= twt <= sample_range[1]):
+                    continue
+                # Extract base formation name (e.g., "Hugin Fm." from "Hugin Fm. VOLVE Top")
+                base_name = name.split(".")[0] if "." in name else name.split(" Top")[0]
+                # Skip if we've seen this formation or it's a Base/repeated pick
+                if base_name in seen_formations:
+                    continue
+                if any(kw in name for kw in skip_keywords):
+                    continue
+                seen_formations.add(base_name)
+                major_tops.append({"name": name, "twt_ms": twt})
+
+            # Sort by TWT and limit to avoid overwhelming the display
+            major_tops.sort(key=lambda t: t["twt_ms"])
+            if len(major_tops) > 10:
+                major_tops = major_tops[:10]
+
+            # Draw with thin lines and left-margin labels
+            for top in major_tops:
+                twt = top["twt_ms"]
+                name = top["name"]
+                # Thin line across the section
+                ax.axhline(y=twt, color='#FFD700', linewidth=0.8,
+                           linestyle='--', alpha=0.7, zorder=5)
+                # Label on the left margin, outside the seismic
+                ax.text(
+                    crossline_range[0] + (crossline_range[1] - crossline_range[0]) * 0.01,
+                    twt,
+                    f' {name.replace(" Top", "")} ({twt:.0f}ms)',
+                    fontsize=7, color='#FFD700',
+                    ha='left', va='bottom', zorder=6,
+                    bbox=dict(boxstyle='round,pad=0.15', facecolor='black', alpha=0.5, edgecolor='none'),
+                )
 
         plt.tight_layout()
         img_bytes = self._fig_to_bytes(fig)
