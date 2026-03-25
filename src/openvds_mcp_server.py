@@ -1486,11 +1486,10 @@ The tool combines survey analysis with documentation to provide personalized adv
                                                             well_data_found = next((w for w in wells if w.get("name") == well_name), None)
                                                             if well_data_found and well_data_found.get("latitude"):
                                                                 # Transform well WGS84 to survey CRS
-                                                                # Parse CRS WKT to determine target EPSG
-                                                                target_crs = "EPSG:23031"  # ED50 UTM31N (from Volve CRS WKT)
-                                                                if crs.get('crs_wkt') and 'UTM zone 31' in crs['crs_wkt']:
-                                                                    target_crs = "EPSG:23031"
-                                                                transformer = Transformer.from_crs("EPSG:4326", target_crs, always_xy=True)
+                                                                # Parse CRS directly from the VDS WKT — no hardcoded EPSG
+                                                                from pyproj import CRS as ProjCRS
+                                                                survey_crs = ProjCRS.from_wkt(crs['crs_wkt']) if crs.get('crs_wkt') else ProjCRS.from_epsg(4326)
+                                                                transformer = Transformer.from_crs("EPSG:4326", survey_crs, always_xy=True)
                                                                 well_e, well_n = transformer.transform(
                                                                     well_data_found["longitude"], well_data_found["latitude"]
                                                                 )
