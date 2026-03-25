@@ -368,7 +368,13 @@ Timeslice image with well locations plotted as symbols, labeled with formation t
 10. E2E test: Map shows 17 wells with popups
 11. Full regression + performance check
 
-**Status:** NOT STARTED
+**Status:** COMPLETED 2026-03-25
+- Formation top tick marks at real TWT positions (checkshot interpolation from OSDU)
+- Well trajectory at real crossline position (CRS from VDS metadata, pyproj transform)
+- CRS parsing generic (from_wkt, not hardcoded EPSG)
+- All data from OSDU (checkshots uploaded as WellLog bulk, zero disk dependency)
+- Data source mode (OSDU/Local/Mixed) with tool gating
+- E2E tested
 
 ### Sprint 2: Well-Seismic Tie Display (Phase 2 + Phase 4)
 
