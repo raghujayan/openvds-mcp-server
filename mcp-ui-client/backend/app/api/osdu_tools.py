@@ -627,9 +627,17 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
             df = df[(df["DEPTH"] >= request.depth_range[0]) & (df["DEPTH"] <= request.depth_range[1])]
 
         # Convert to JSON-friendly format
+        # Subsample to ~2000 points evenly across the full depth range
+        # (not truncate — truncation loses the deep section entirely)
+        max_samples = 2000
         curves = {}
-        for col in df.columns:
-            curves[col] = df[col].dropna().tolist()[:1000]  # Cap at 1000 samples for JSON
+        if len(df) > max_samples:
+            step = max(1, len(df) // max_samples)
+            df_sampled = df.iloc[::step]
+        else:
+            df_sampled = df
+        for col in df_sampled.columns:
+            curves[col] = df_sampled[col].dropna().tolist()
 
         return {
             "well_name": request.well_name,
