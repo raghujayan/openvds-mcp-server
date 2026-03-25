@@ -654,56 +654,49 @@ class GetWellCheckshotsRequest(BaseModel):
 async def osdu_get_well_checkshots(request: GetWellCheckshotsRequest) -> Dict[str, Any]:
     """Get checkshot data (MD→TWT pairs) for depth-to-time conversion.
 
-    Sources (tried in order):
-    1. OSDU WellboreTrajectory bulk data (if uploaded)
-    2. Local checkshot files (fallback, with warning)
-
-    Returns MD/TWT pairs for use in depth-to-time conversion.
+    Reads from OSDU WellLog records with ID pattern *-checkshot
+    (checkshot data stored as WellLog with MD/TVD/TWT curves).
     """
     try:
-        # Source 1: Try OSDU trajectory bulk data
-        # TODO: Read from Well DDMS trajectory session data when uploaded
-        # For now, fall through to local files
+        client = _get_osdu_client()
+        from ..osdu_auth import get_token_provider
+        from ..well_ddms_client import WellDDMSClient
+        import io
+        import pandas as pd
 
-        # Source 2: Local checkshot files
-        from pathlib import Path
-        from ..well_data_parser import parse_checkshots
+        # Build checkshot WellLog record ID from well name
+        slug = request.well_name.lower().replace("/", "-").replace(" ", "-")
+        log_id = f"opendes:work-product-component--WellLog:volve-{slug}-checkshot"
 
-        # Auto-discover checkshot file by well name pattern
-        cs_dir = Path("/Volumes/FATSO/VDS/Equinor/Volve/Fault_Well_Repo/Wells/Well_Checkshots")
-        if cs_dir.exists():
-            # Convert well name to file pattern: "15/9-F-11 B" → "15_9_F_11_B"
-            file_prefix = request.well_name.replace("/", "_").replace("-", "_").replace(" ", "_")
-            # Try exact match first, then partial
-            cs_file = None
-            for f in cs_dir.glob("*_Checkshot.txt"):
-                f_prefix = f.stem.replace("_Checkshot", "")
-                if f_prefix == file_prefix:
-                    cs_file = f
-                    break
-            if not cs_file:
-                # Try partial match
-                for f in cs_dir.glob("*_Checkshot.txt"):
-                    if file_prefix in f.stem.replace("-", "_"):
-                        cs_file = f
-                        break
+        # Read from OSDU Well DDMS bulk API
+        ddms = WellDDMSClient(
+            base_url=client.base_url,
+            data_partition_id=client.data_partition_id,
+            token_provider=get_token_provider(),
+        )
 
-            if cs_file:
-                entries = parse_checkshots(cs_file)
-                checkshots = [
-                    {"md": e.md, "twt": e.twt}
-                    for e in entries
-                    if e.md > 0 and e.twt is not None and e.twt > 0
-                ]
-                return {
-                    "well_name": request.well_name,
-                    "checkshots": checkshots,
-                    "count": len(checkshots),
-                    "source": "local_file",
-                    "warning": "Checkshot data from local files. Upload to OSDU for full cloud independence.",
-                }
+        headers = await ddms._get_headers()
+        url = f"{client.base_url}/api/os-wellbore-ddms/ddms/v3/welllogs/{log_id}/data"
+        response = await ddms._client.get(url, headers=headers, params={"curves": "MD,TWT"})
 
-        return {"error": f"No checkshot data found for {request.well_name}", "checkshots": []}
+        if response.status_code != 200:
+            return {"error": f"Checkshot data not found in OSDU for {request.well_name}", "checkshots": []}
+
+        df = pd.read_parquet(io.BytesIO(response.content))
+        checkshots = [
+            {"md": float(row["MD"]), "twt": float(row["TWT"])}
+            for _, row in df.iterrows()
+            if row["MD"] > 0 and row["TWT"] > 0
+        ]
+
+        return {
+            "well_name": request.well_name,
+            "checkshots": checkshots,
+            "count": len(checkshots),
+            "source": "osdu",
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"osdu_get_well_checkshots failed: {e}", exc_info=True)
         return {"error": str(e), "checkshots": []}
