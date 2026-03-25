@@ -248,10 +248,9 @@ class SeismicVisualizer:
                 verticalalignment='top',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
-        # Draw formation top markers in a right-side track (well column style)
-        # NOTE: Without survey CRS, we cannot determine the well's exact crossline
-        # position. Formation tops are shown as depth markers in a dedicated track
-        # on the right side of the section — not as lines across the seismic.
+        # Draw well trajectory with formation top tick marks at the well's
+        # REAL crossline position (computed from CRS). This is a point measurement
+        # display — not horizon lines across the section.
         if formation_tops:
             # Filter to major formations
             seen = set()
@@ -276,16 +275,36 @@ class SeismicVisualizer:
                 major_tops = major_tops[:12]
 
             if major_tops:
-                # Draw a well track strip on the right edge of the section
-                xl_range = crossline_range[1] - crossline_range[0]
-                track_x = crossline_range[1] - xl_range * 0.02  # right edge
+                xl_span = crossline_range[1] - crossline_range[0]
                 time_span = sample_range[1] - sample_range[0]
 
-                # Vertical well line
+                # Determine well crossline position
+                # well_crossline is passed as part of formation_tops metadata
+                # If not available, place at right margin with a note
+                well_xl = formation_tops[0].get("_well_crossline")
+                if well_xl is not None and crossline_range[0] <= well_xl <= crossline_range[1]:
+                    track_x = well_xl
+                    well_label = formation_tops[0].get("_well_name", "Well")
+                else:
+                    # No valid crossline — position at right margin
+                    track_x = crossline_range[1] - xl_span * 0.02
+                    well_label = formation_tops[0].get("_well_name", "Well") + " (approx.)"
+
+                # Vertical well trajectory line
                 ax.plot(
                     [track_x, track_x],
                     [sample_range[0], sample_range[1]],
-                    color='#00E5FF', linewidth=1.2, alpha=0.4, zorder=5,
+                    color='#00E5FF', linewidth=1.5, alpha=0.5, zorder=5,
+                )
+
+                # Well name label at top
+                ax.text(
+                    track_x, sample_range[0] + time_span * 0.01,
+                    well_label,
+                    fontsize=7, color='#00E5FF', fontweight='bold',
+                    ha='center', va='top', zorder=7,
+                    bbox=dict(boxstyle='round,pad=0.2', facecolor='#0d1117', alpha=0.85,
+                              edgecolor='#00E5FF', linewidth=0.5),
                 )
 
                 # Stagger label positions to avoid overlap
@@ -297,37 +316,45 @@ class SeismicVisualizer:
                         y = label_ys[-1] + min_gap
                     label_ys.append(y)
 
+                # Labels to the right of well if well is left of center, else left
+                labels_right = track_x < (crossline_range[0] + crossline_range[1]) / 2
+
                 for i, top in enumerate(major_tops):
                     twt = top["twt_ms"]
                     label_y = label_ys[i]
+                    tick_half = xl_span * 0.012
 
-                    # Horizontal tick on the well track
+                    # Horizontal tick mark at formation depth
                     ax.plot(
-                        [track_x - xl_range * 0.015, track_x + xl_range * 0.005],
+                        [track_x - tick_half, track_x + tick_half],
                         [twt, twt],
-                        color='#00E5FF', linewidth=1.0, alpha=0.8, zorder=6,
+                        color='#00E5FF', linewidth=1.2, alpha=0.9, zorder=6,
                     )
 
-                    # Leader line from tick to staggered label
+                    # Leader line and label
+                    label_offset = xl_span * 0.02
+                    if labels_right:
+                        label_x = track_x + label_offset
+                        ha = 'left'
+                        leader_end = track_x + tick_half + xl_span * 0.005
+                    else:
+                        label_x = track_x - label_offset
+                        ha = 'right'
+                        leader_end = track_x - tick_half - xl_span * 0.005
+
                     if abs(label_y - twt) > 1:
                         ax.plot(
-                            [track_x + xl_range * 0.005, track_x + xl_range * 0.015],
+                            [leader_end, label_x],
                             [twt, label_y],
                             color='#00E5FF', linewidth=0.4, alpha=0.4, zorder=5,
                         )
 
-                    # Label
                     ax.text(
-                        track_x + xl_range * 0.018,
-                        label_y,
-                        top["name"],
+                        label_x, label_y, top["name"],
                         fontsize=6, color='white', fontweight='bold',
-                        ha='left', va='center', zorder=7,
-                        bbox=dict(
-                            boxstyle='round,pad=0.15',
-                            facecolor='#0d1117', alpha=0.8,
-                            edgecolor='#00E5FF', linewidth=0.3,
-                        ),
+                        ha=ha, va='center', zorder=7,
+                        bbox=dict(boxstyle='round,pad=0.15', facecolor='#0d1117',
+                                  alpha=0.8, edgecolor='#00E5FF', linewidth=0.3),
                     )
 
         plt.tight_layout()

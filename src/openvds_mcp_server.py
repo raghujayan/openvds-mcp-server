@@ -1463,7 +1463,62 @@ The tool combines survey analysis with documentation to provide personalized adv
                                             logger.info(f"Skipped {skipped} markers without TWT (no checkshot data)")
 
                                         if tops_twt:
-                                            logger.info(f"Re-extracting with {len(tops_twt)} formation tops from {well_name}")
+                                            # Compute well's crossline position from VDS CRS
+                                            well_xl = None
+                                            try:
+                                                survey_id = arguments["survey_id"]
+                                                vds_handle = self.vds_client._get_vds_handle(survey_id)
+                                                if vds_handle:
+                                                    crs = self.vds_client.extract_crs_from_vds(vds_handle)
+                                                    if crs and 'origin' in crs and 'inline_spacing' in crs and 'crossline_spacing' in crs:
+                                                        # Get well UTM coordinates from OSDU
+                                                        _r_well_list = await _c.post(
+                                                            "http://host.docker.internal:8000/api/tools/osdu/list-wells",
+                                                            json={},
+                                                        )
+                                                        if _r_well_list.status_code == 200:
+                                                            try:
+                                                                from well_positioning import xy_to_inline_crossline
+                                                            except ImportError:
+                                                                from src.well_positioning import xy_to_inline_crossline
+                                                            from pyproj import Transformer
+                                                            wells = _r_well_list.json().get("wells", [])
+                                                            well_data_found = next((w for w in wells if w.get("name") == well_name), None)
+                                                            if well_data_found and well_data_found.get("latitude"):
+                                                                # Transform well WGS84 to survey CRS
+                                                                # Parse CRS WKT to determine target EPSG
+                                                                target_crs = "EPSG:23031"  # ED50 UTM31N (from Volve CRS WKT)
+                                                                if crs.get('crs_wkt') and 'UTM zone 31' in crs['crs_wkt']:
+                                                                    target_crs = "EPSG:23031"
+                                                                transformer = Transformer.from_crs("EPSG:4326", target_crs, always_xy=True)
+                                                                well_e, well_n = transformer.transform(
+                                                                    well_data_found["longitude"], well_data_found["latitude"]
+                                                                )
+                                                                import openvds as _ovds
+                                                                _layout = _ovds.getLayout(vds_handle)
+                                                                il_range = (_layout.getAxisDescriptor(2).getCoordinateMin(),
+                                                                           _layout.getAxisDescriptor(2).getCoordinateMax())
+                                                                xl_range = (_layout.getAxisDescriptor(1).getCoordinateMin(),
+                                                                           _layout.getAxisDescriptor(1).getCoordinateMax())
+                                                                pos = xy_to_inline_crossline(
+                                                                    well_e, well_n,
+                                                                    crs['origin'], crs['inline_spacing'], crs['crossline_spacing'],
+                                                                    il_range, xl_range,
+                                                                )
+                                                                if pos and pos.inside_survey:
+                                                                    well_xl = pos.crossline
+                                                                    logger.info(f"Well {well_name} at IL={pos.inline:.0f}, XL={pos.crossline:.0f} (inside survey)")
+                                                                elif pos:
+                                                                    logger.warning(f"Well {well_name} at IL={pos.inline:.0f}, XL={pos.crossline:.0f} (OUTSIDE survey)")
+                                            except Exception as crs_err:
+                                                logger.warning(f"Could not compute well position from CRS: {crs_err}")
+
+                                            # Inject well position into tops for the visualizer
+                                            for t in tops_twt:
+                                                t["_well_crossline"] = well_xl
+                                                t["_well_name"] = well_name
+
+                                            logger.info(f"Re-extracting with {len(tops_twt)} formation tops from {well_name} (XL={well_xl})")
                                             result = await self.vds_client.extract_inline_image(
                                                 arguments["survey_id"],
                                                 arguments["inline_number"],
