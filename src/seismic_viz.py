@@ -248,13 +248,11 @@ class SeismicVisualizer:
                 verticalalignment='top',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
 
-        # Draw formation top overlays
+        # Draw formation top overlays (Petrel-style: right-margin labels with leader lines)
         if formation_tops:
-            # Filter to major formations: keep only first occurrence of each base formation name
-            # Skip repeated occurrences (e.g., "Hugin Fm. VOLVE Top" occurrence 2, 3, 4...)
-            seen_formations = set()
+            # Filter to major formations only (first occurrence of each base name)
+            seen = set()
             major_tops = []
-            # Priority keywords for major formations
             skip_keywords = ["Base", "Sand VOLVE"]
             for top in formation_tops:
                 twt = top.get("twt_ms")
@@ -263,36 +261,69 @@ class SeismicVisualizer:
                     continue
                 if not (sample_range[0] <= twt <= sample_range[1]):
                     continue
-                # Extract base formation name (e.g., "Hugin Fm." from "Hugin Fm. VOLVE Top")
-                base_name = name.split(".")[0] if "." in name else name.split(" Top")[0]
-                # Skip if we've seen this formation or it's a Base/repeated pick
-                if base_name in seen_formations:
+                base = name.split(".")[0] if "." in name else name.split(" Top")[0]
+                if base in seen or any(kw in name for kw in skip_keywords):
                     continue
-                if any(kw in name for kw in skip_keywords):
-                    continue
-                seen_formations.add(base_name)
-                major_tops.append({"name": name, "twt_ms": twt})
+                seen.add(base)
+                # Clean up name for display
+                short_name = name.replace(" Top", "").replace(" GP", " Gp").strip()
+                major_tops.append({"name": short_name, "twt_ms": twt})
 
-            # Sort by TWT and limit to avoid overwhelming the display
             major_tops.sort(key=lambda t: t["twt_ms"])
             if len(major_tops) > 10:
                 major_tops = major_tops[:10]
 
-            # Draw with thin lines and left-margin labels
+            # Stagger labels: compute non-overlapping Y positions for labels
+            time_span = sample_range[1] - sample_range[0]
+            min_label_gap = time_span * 0.035  # minimum 3.5% of time range between labels
+            label_positions = []
             for top in major_tops:
+                desired_y = top["twt_ms"]
+                # Push down if too close to previous label
+                if label_positions and (desired_y - label_positions[-1]) < min_label_gap:
+                    desired_y = label_positions[-1] + min_label_gap
+                label_positions.append(desired_y)
+
+            # Color palette: high contrast against seismic (cyan/green tones)
+            line_color = '#00E5FF'      # bright cyan — visible against red, blue, and white
+            label_bg = '#1a1a2e'        # dark navy background
+            label_text = '#00E5FF'      # cyan text matches line
+
+            xl_max = crossline_range[1]
+            xl_range = crossline_range[1] - crossline_range[0]
+
+            for i, top in enumerate(major_tops):
                 twt = top["twt_ms"]
+                label_y = label_positions[i]
                 name = top["name"]
-                # Thin line across the section
-                ax.axhline(y=twt, color='#FFD700', linewidth=0.8,
-                           linestyle='--', alpha=0.7, zorder=5)
-                # Label on the left margin, outside the seismic
+
+                # Solid thin line across seismic (only right 85% to leave room for labels)
+                ax.plot(
+                    [crossline_range[0], xl_max - xl_range * 0.18],
+                    [twt, twt],
+                    color=line_color, linewidth=0.7, alpha=0.6, zorder=5,
+                    solid_capstyle='butt',
+                )
+
+                # Small tick mark at the right edge connecting line to label
+                ax.plot(
+                    [xl_max - xl_range * 0.18, xl_max - xl_range * 0.16],
+                    [twt, label_y],
+                    color=line_color, linewidth=0.5, alpha=0.5, zorder=5,
+                )
+
+                # Label in right margin area
                 ax.text(
-                    crossline_range[0] + (crossline_range[1] - crossline_range[0]) * 0.01,
-                    twt,
-                    f' {name.replace(" Top", "")} ({twt:.0f}ms)',
-                    fontsize=7, color='#FFD700',
-                    ha='left', va='bottom', zorder=6,
-                    bbox=dict(boxstyle='round,pad=0.15', facecolor='black', alpha=0.5, edgecolor='none'),
+                    xl_max - xl_range * 0.15,
+                    label_y,
+                    f'{name}',
+                    fontsize=6.5, color=label_text, fontweight='bold',
+                    ha='left', va='center', zorder=6,
+                    bbox=dict(
+                        boxstyle='round,pad=0.2',
+                        facecolor=label_bg, alpha=0.75,
+                        edgecolor=line_color, linewidth=0.3,
+                    ),
                 )
 
         plt.tight_layout()
