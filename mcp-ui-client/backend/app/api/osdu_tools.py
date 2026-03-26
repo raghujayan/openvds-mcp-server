@@ -626,23 +626,13 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
         if request.depth_range and len(request.depth_range) == 2 and "DEPTH" in df.columns:
             df = df[(df["DEPTH"] >= request.depth_range[0]) & (df["DEPTH"] <= request.depth_range[1])]
 
-        # Convert to JSON-friendly format
-        # Subsample evenly if dataset is large — target ~1 sample per 0.5m depth
-        # (seismic display resolution is typically 2-4ms ≈ 2-5m, so 0.5m is sufficient)
+        # Return all data — let the display layer decide resolution.
+        # The log step (typically 0.1m from LAS) is the native resolution.
+        # Subsampling for display is the renderer's responsibility,
+        # not the data API's.
         curves = {}
-        if len(df) > 0 and "DEPTH" in df.columns:
-            depth_range = df["DEPTH"].max() - df["DEPTH"].min()
-            target_interval = 0.5  # meters — sufficient for seismic-scale display
-            target_samples = max(100, int(depth_range / target_interval))
-            if len(df) > target_samples:
-                step = max(1, len(df) // target_samples)
-                df_sampled = df.iloc[::step]
-            else:
-                df_sampled = df
-        else:
-            df_sampled = df
-        for col in df_sampled.columns:
-            curves[col] = df_sampled[col].dropna().tolist()
+        for col in df.columns:
+            curves[col] = df[col].tolist()
 
         return {
             "well_name": request.well_name,
