@@ -125,7 +125,13 @@ def convert_log_to_twt(
     twt_out = []
     val_out = []
     for md, val in zip(depths, values):
-        if np.isnan(val) or val is None:
+        if val is None:
+            continue
+        try:
+            val = float(val)
+            if np.isnan(val):
+                continue
+        except (TypeError, ValueError):
             continue
         twt = convert_md_to_twt(md, checkshots)
         if twt is None:
