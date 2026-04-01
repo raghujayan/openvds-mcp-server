@@ -50,6 +50,12 @@ export default function ChatPage() {
   const [surveyBounds, setSurveyBounds] = useState<SurveyBounds | null>(null);
   const [isLoadingSlice, setIsLoadingSlice] = useState(false);
   const [activeSliceType, setActiveSliceType] = useState<'inline' | 'crossline' | 'time' | null>(null);
+  const [wellOverlay, setWellOverlay] = useState<{
+    wellName: string | null;
+    showTops: boolean;
+    logCurveName: string | null;
+    availableCurves: string[];
+  }>({ wellName: null, showTops: false, logCurveName: null, availableCurves: [] });
   const [currentSurveyId, setCurrentSurveyId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -414,6 +420,29 @@ export default function ChatPage() {
                         vertical_domain: parsed.vertical_domain || parsed.dimensions?.vertical_domain || 'time'
                       };
                       console.log('Found bounds in slice metadata:', extractedBounds);
+
+                      // Detect well overlay from metadata
+                      if (parsed.formation_tops_count > 0) {
+                        // Find well_name from tool_use blocks
+                        for (const m of messages) {
+                          if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+                          for (const block of m.content) {
+                            if (block.type === 'tool_use' && block.name === 'extract_inline_image') {
+                              const wn = (block as any).input?.well_name;
+                              const lcn = (block as any).input?.log_curve_name;
+                              if (wn) {
+                                setWellOverlay((prev) => ({
+                                  wellName: wn,
+                                  showTops: true,
+                                  logCurveName: lcn || null,
+                                  availableCurves: prev.wellName === wn ? prev.availableCurves : [],
+                                }));
+                                console.log('Well overlay detected:', wn, lcn);
+                              }
+                            }
+                          }
+                        }
+                      }
                       break;
                     }
                   }
@@ -612,7 +641,8 @@ export default function ChatPage() {
   }, []);
 
   // Handle interactive slice change from sliders
-  const handleSliceChange = useCallback(async (type: 'inline' | 'crossline' | 'time', value: number) => {
+  // overlayOverride: pass directly when called from onWellOverlayChange to avoid stale closure
+  const handleSliceChange = useCallback(async (type: 'inline' | 'crossline' | 'time', value: number, overlayOverride?: typeof wellOverlay) => {
     if (!currentSurveyId) {
       console.warn('No survey ID for slice change');
       return;
@@ -646,12 +676,18 @@ export default function ChatPage() {
           const response = await fetch(`${API_BASE}/api/slices/extract`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              survey_id: currentSurveyId,
-              slice_type: type,
-              value: value,
-              colormap: 'seismic'
-            }),
+            body: JSON.stringify((() => {
+              const ov = overlayOverride ?? wellOverlay;
+              return {
+                survey_id: currentSurveyId,
+                slice_type: type,
+                value: value,
+                colormap: 'seismic',
+                well_name: ov.showTops || ov.logCurveName ? ov.wellName : undefined,
+                show_formation_tops: ov.showTops,
+                log_curve_name: ov.logCurveName || undefined,
+              };
+            })()),
             signal: abortController.signal
           });
 
@@ -850,7 +886,7 @@ export default function ChatPage() {
         }
       }, 300); // 300ms debounce delay
     });
-  }, [currentSurveyId, surveyBounds]);
+  }, [currentSurveyId, surveyBounds, wellOverlay]);
 
   // Sync surveyBounds current values with actual displayed slices
   useEffect(() => {
@@ -1075,6 +1111,46 @@ export default function ChatPage() {
         if (event.event === 'tool_call' && event.data) {
           const toolData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
           setToolCalls((prev) => [...prev, { ...toolData, status: 'executing', startTime: Date.now() }]);
+          // Detect well overlay from extract_inline_image tool calls
+          if (toolData.name === 'extract_inline_image' && toolData.input?.well_name) {
+            const detectedWell = toolData.input.well_name;
+            const detectedCurve = toolData.input.log_curve_name || null;
+            setWellOverlay((prev) => ({
+              wellName: detectedWell,
+              showTops: true,
+              logCurveName: detectedCurve,
+              availableCurves: prev.wellName === detectedWell ? prev.availableCurves : [],
+            }));
+            console.log('Well overlay detected from tool_call:', detectedWell, detectedCurve);
+            // Fetch available curves for this well
+            // Common petrophysical curve mnemonics worth displaying
+            const KNOWN_CURVES = new Set([
+              'GR', 'SP', 'CALI', 'BS', 'RHOB', 'DRHO', 'NPHI', 'DT', 'DTS',
+              'ILD', 'ILM', 'LLD', 'LLS', 'MSFL', 'RT', 'RXO', 'PEF',
+              'PHIE', 'SW', 'VSH', 'PERM', 'AIT', 'AT10', 'AT60', 'AT90',
+            ]);
+            fetch(`${API_BASE}/api/tools/osdu/get-well-logs`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ well_name: detectedWell }),
+            })
+              .then((r) => r.json())
+              .then((data) => {
+                if (data.available_curves) {
+                  // Filter to known petrophysical curves only
+                  const displayCurves = data.available_curves.filter(
+                    (c: string) => KNOWN_CURVES.has(c.toUpperCase())
+                  );
+                  setWellOverlay((prev) =>
+                    prev.wellName === detectedWell
+                      ? { ...prev, availableCurves: displayCurves }
+                      : prev
+                  );
+                  console.log('Available curves for', detectedWell, ':', displayCurves);
+                }
+              })
+              .catch((err) => console.warn('Failed to fetch available curves:', err));
+          }
         } else if (event.event === 'tool_result' && event.data) {
           const resultData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
           setToolCalls((prev) =>
@@ -1912,6 +1988,18 @@ export default function ChatPage() {
           isLoadingSlice={isLoadingSlice}
           activeSliceType={activeSliceType}
           panelWidth={rightPanelWidth}
+          wellOverlay={wellOverlay}
+          onWellOverlayChange={(newOverlay) => {
+            setWellOverlay(newOverlay);
+            // Re-extract current slice with updated overlay — pass directly to avoid stale closure
+            if (surveyBounds && currentSurveyId) {
+              const type = activeSliceType || 'inline';
+              const value = surveyBounds[type === 'time' ? 'time' : type]?.current;
+              if (value !== undefined) {
+                handleSliceChange(type, value, newOverlay);
+              }
+            }
+          }}
         />
 
         {/* Survey Map Panel - Kibana Integration */}
@@ -1923,10 +2011,17 @@ export default function ChatPage() {
           }}
           panelWidth={rightPanelWidth}
           onSurveySelect={(surveyId, surveyName) => {
-            // When a survey is selected from the map, auto-populate the chat input
-            // This enables the map-driven chat workflow
             console.log('Survey selected from map:', surveyId, surveyName);
-            // TODO: In future, implement survey selection from Kibana via postMessage
+          }}
+          onWellSelect={(wellName) => {
+            // Pre-populate chat input with trace extraction query
+            const query = currentSurveyId
+              ? `Extract trace at well ${wellName} from ${currentSurveyId} with GR log`
+              : `Extract trace at well ${wellName} with GR log`;
+            setInput(query);
+            // Close map and focus chat
+            setIsMapPanelOpen(false);
+            setRightPanelView('none');
           }}
         />
 

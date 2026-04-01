@@ -35,6 +35,7 @@ class SliceRequest(BaseModel):
     colormap: str = "seismic"
     well_name: Optional[str] = None  # Overlay formation tops from this well
     log_curve_name: Optional[str] = None  # Log curve to display (e.g., GR, RHOB)
+    show_formation_tops: bool = True  # Whether to render formation tops (requires well_name)
 
 
 class SliceResponse(BaseModel):
@@ -73,24 +74,26 @@ async def extract_slice(request: SliceRequest):
     
     logger.info(f"Direct slice extraction: {request.slice_type} {request.value} from {request.survey_id}")
     
-    # Check cache first
+    # Skip cache when well overlays are active — overlay params change the rendered image
+    has_overlays = bool(request.well_name)
     cache = get_slice_cache()
-    cached = cache.get(
-        request.survey_id, 
-        request.slice_type, 
-        request.value, 
-        request.colormap
-    )
-    
-    if cached:
-        logger.info(f"Returning cached slice (age: {cached.get('cache_age_seconds', 0):.1f}s)")
-        return SliceResponse(
-            success=True,
-            image=cached['image'],
-            media_type=cached.get('media_type', 'image/png'),
-            metadata=cached.get('metadata'),
-            cached=True
+
+    if not has_overlays:
+        cached = cache.get(
+            request.survey_id,
+            request.slice_type,
+            request.value,
+            request.colormap
         )
+        if cached:
+            logger.info(f"Returning cached slice (age: {cached.get('cache_age_seconds', 0):.1f}s)")
+            return SliceResponse(
+                success=True,
+                image=cached['image'],
+                media_type=cached.get('media_type', 'image/png'),
+                metadata=cached.get('metadata'),
+                cached=True
+            )
     
     try:
         # Map slice type to MCP tool
@@ -129,6 +132,9 @@ async def extract_slice(request: SliceRequest):
         # Add well_name for formation top overlay
         if request.well_name:
             args["well_name"] = request.well_name
+            if not request.show_formation_tops:
+                args["_skip_formation_tops"] = True
+            logger.info(f"Well overlay: well_name={request.well_name}, show_tops={request.show_formation_tops}, skip_flag={args.get('_skip_formation_tops', 'NOT SET')}")
         if request.log_curve_name:
             args["log_curve_name"] = request.log_curve_name
         
@@ -209,16 +215,17 @@ async def extract_slice(request: SliceRequest):
                 error="No image data in extraction result"
             )
         
-        # Cache the result
-        cache.put(
-            request.survey_id,
-            request.slice_type,
-            request.value,
-            image_data,
-            metadata=metadata,
-            colormap=request.colormap,
-            media_type=media_type
-        )
+        # Cache the result (skip when overlays active — overlaid images shouldn't pollute cache)
+        if not has_overlays:
+            cache.put(
+                request.survey_id,
+                request.slice_type,
+                request.value,
+                image_data,
+                metadata=metadata,
+                colormap=request.colormap,
+                media_type=media_type
+            )
         
         # Prefetch adjacent slices in the background (non-blocking)
         # This leverages VDS brick caching - fetching one slice loads bricks

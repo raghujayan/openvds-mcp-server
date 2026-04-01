@@ -99,6 +99,143 @@ class SeismicColorMaps:
         return LinearSegmentedColormap.from_list('petrel', colors)
 
 
+def compute_trace_log_correlation(
+    trace_amplitudes: np.ndarray,
+    trace_twt: np.ndarray,
+    log_twt: List[float],
+    log_values: List[float],
+    curve_name: str,
+) -> Dict[str, Any]:
+    """Compute correlation between seismic trace and well log curve.
+
+    Resamples the log to the seismic TWT grid via linear interpolation,
+    then computes Pearson correlation over the overlapping window.
+
+    For sonic curves (DT/DTS), computes reflection coefficient series first
+    since seismic measures reflectivity, not slowness.
+
+    Args:
+        trace_amplitudes: 1D seismic trace values
+        trace_twt: TWT axis for the trace (from VDS axis descriptor)
+        log_twt: TWT values for each log sample (from checkshot conversion)
+        log_values: Log curve values at each TWT
+        curve_name: Curve mnemonic (determines correlation method)
+
+    Returns:
+        Dict with correlation_coefficient, p_value, n_samples, method, etc.
+    """
+    empty_result = {
+        "correlation_coefficient": None,
+        "p_value": None,
+        "n_samples": 0,
+        "twt_window": [0, 0],
+        "method": "direct",
+        "curve_name": curve_name,
+        "interpretation": "insufficient data",
+    }
+
+    if len(log_twt) < 2 or len(log_values) < 2:
+        return empty_result
+
+    # Clean NaN/None from log data
+    clean_twt = []
+    clean_vals = []
+    for t, v in zip(log_twt, log_values):
+        if t is None or v is None:
+            continue
+        try:
+            tf = float(t)
+            vf = float(v)
+            if np.isnan(tf) or np.isnan(vf):
+                continue
+            clean_twt.append(tf)
+            clean_vals.append(vf)
+        except (TypeError, ValueError):
+            continue
+
+    if len(clean_twt) < 2:
+        return empty_result
+
+    log_twt_arr = np.array(clean_twt)
+    log_val_arr = np.array(clean_vals)
+
+    # Find overlapping TWT window
+    overlap_start = max(trace_twt[0], log_twt_arr[0])
+    overlap_end = min(trace_twt[-1], log_twt_arr[-1])
+
+    if overlap_end <= overlap_start:
+        return empty_result
+
+    # Mask seismic trace to overlap window
+    trace_mask = (trace_twt >= overlap_start) & (trace_twt <= overlap_end)
+    trace_twt_overlap = trace_twt[trace_mask]
+    trace_amp_overlap = trace_amplitudes[trace_mask]
+
+    if len(trace_twt_overlap) < 3:
+        return empty_result
+
+    # Resample log to seismic TWT grid via linear interpolation
+    log_resampled = np.interp(trace_twt_overlap, log_twt_arr, log_val_arr)
+
+    # Method selection based on curve type
+    upper_name = curve_name.upper()
+    rc_curves = {'DT', 'DTS'}
+
+    if upper_name in rc_curves:
+        # Sonic: compute reflection coefficient series
+        # Impedance proxy: Z = 1e6 / DT (velocity = 1e6/DT in m/s when DT in us/m)
+        safe_dt = np.clip(log_resampled, 1.0, None)  # avoid division by zero
+        impedance = 1e6 / safe_dt
+        # RC = (Z[i+1] - Z[i]) / (Z[i+1] + Z[i])
+        rc = np.diff(impedance) / (impedance[:-1] + impedance[1:] + 1e-10)
+        # Trim trace to match RC length (one shorter due to diff)
+        compare_trace = trace_amp_overlap[:-1]
+        compare_log = rc
+        method = "reflection_coefficient"
+    else:
+        compare_trace = trace_amp_overlap
+        compare_log = log_resampled
+        method = "direct"
+
+    # Remove any remaining NaN
+    valid = np.isfinite(compare_trace) & np.isfinite(compare_log)
+    compare_trace = compare_trace[valid]
+    compare_log = compare_log[valid]
+
+    n_samples = len(compare_trace)
+    if n_samples < 3:
+        result = empty_result.copy()
+        result["n_samples"] = n_samples
+        result["method"] = method
+        return result
+
+    # Pearson correlation
+    from scipy import stats
+    r, p = stats.pearsonr(compare_trace, compare_log)
+
+    # Interpretation
+    abs_r = abs(r)
+    if abs_r >= 0.7:
+        strength = "strong"
+    elif abs_r >= 0.4:
+        strength = "moderate"
+    elif abs_r >= 0.2:
+        strength = "weak"
+    else:
+        strength = "negligible"
+    sign = "positive" if r >= 0 else "negative"
+
+    return {
+        "correlation_coefficient": round(float(r), 4),
+        "p_value": float(p),
+        "n_samples": n_samples,
+        "twt_window": [float(overlap_start), float(overlap_end)],
+        "method": method,
+        "curve_name": curve_name,
+        "interpretation": f"{strength} {sign}",
+    }
+
+
 def convert_log_to_twt(
     depths: List[float],
     values: List[float],
@@ -421,31 +558,63 @@ class SeismicVisualizer:
                 # Normalize curve values to crossline units for display width
                 # The curve occupies ~8% of the crossline range on each side
                 display_width = xl_span * 0.08
-                val_min = np.nanmin(val_arr)
-                val_max = np.nanmax(val_arr)
-                val_range = val_max - val_min if val_max > val_min else 1.0
+                upper_name = curve_name.upper()
+
+                # Resistivity curves need logarithmic scaling (values span orders of magnitude)
+                log_scale_curves = {'ILD', 'ILM', 'LLD', 'LLS', 'MSFL', 'RT', 'RXO',
+                                    'AT10', 'AT60', 'AT90', 'AIT', 'RACEHM', 'RACELM',
+                                    'RPCEHM', 'RPCELM', 'RD', 'RM'}
+                if upper_name in log_scale_curves:
+                    # Log10 scaling — clamp to positive values
+                    safe_vals = np.clip(val_arr, 0.01, None)
+                    val_arr_scaled = np.log10(safe_vals)
+                else:
+                    val_arr_scaled = val_arr
+
+                # Use robust percentile clipping (2nd/98th) to avoid outlier-driven display
+                p2 = np.nanpercentile(val_arr_scaled, 2)
+                p98 = np.nanpercentile(val_arr_scaled, 98)
+                val_range = p98 - p2 if p98 > p2 else 1.0
 
                 # Map curve values to crossline offset from well position
-                normalized = (val_arr - val_min) / val_range  # 0 to 1
+                normalized = np.clip((val_arr_scaled - p2) / val_range, 0, 1)
                 xl_positions = well_xl - display_width + normalized * (2 * display_width)
 
-                # GR convention: sand (low) = yellow, shale (high) = gray
-                # Threshold at midpoint of the curve range
+                # Curve-specific fill colors
+                # GR: sand (low) = yellow, shale (high) = gray
+                # SP: negative = sand, positive = shale (same convention)
+                # Porosity curves (NPHI, PHIE): high = porous (blue), low = tight (brown)
+                # Resistivity (ILD, LLD, RT, etc.): high = hydrocarbon (red), low = water (blue)
+                # Density (RHOB): low = light (yellow), high = dense (brown)
+                # Sonic (DT, DTS): high = slow/porous (blue), low = fast/tight (brown)
+                # Caliper (CALI, BS): just show as line, no fill convention
                 threshold_xl = well_xl  # midpoint = well position
 
-                # Fill sand side (low values, left of well) yellow
+                if upper_name in ('GR', 'SP', 'VSH'):
+                    color_low, color_high = '#FFD700', '#808080'  # sand, shale
+                elif upper_name in ('NPHI', 'PHIE'):
+                    color_low, color_high = '#8B4513', '#4169E1'  # tight, porous
+                elif upper_name in ('ILD', 'ILM', 'LLD', 'LLS', 'MSFL', 'RT', 'RXO', 'AT10', 'AT60', 'AT90', 'AIT'):
+                    color_low, color_high = '#4169E1', '#FF4500'  # water, hydrocarbon
+                elif upper_name in ('RHOB', 'DRHO'):
+                    color_low, color_high = '#FFD700', '#8B4513'  # light, dense
+                elif upper_name in ('DT', 'DTS'):
+                    color_low, color_high = '#8B4513', '#4169E1'  # fast, slow/porous
+                elif upper_name == 'PEF':
+                    color_low, color_high = '#90EE90', '#8B008B'  # low PEF, high PEF
+                else:
+                    color_low, color_high = '#87CEEB', '#FF8C00'  # generic: light blue, dark orange
+
                 ax.fill_betweenx(
                     twt_arr, well_xl, xl_positions,
                     where=(xl_positions < threshold_xl),
-                    facecolor='#FFD700', alpha=0.5, zorder=4,
+                    facecolor=color_low, alpha=0.5, zorder=4,
                     interpolate=True,
                 )
-
-                # Fill shale side (high values, right of well) gray
                 ax.fill_betweenx(
                     twt_arr, well_xl, xl_positions,
                     where=(xl_positions >= threshold_xl),
-                    facecolor='#808080', alpha=0.5, zorder=4,
+                    facecolor=color_high, alpha=0.5, zorder=4,
                     interpolate=True,
                 )
 
@@ -744,6 +913,171 @@ class SeismicVisualizer:
             logger.info(f"PNG optimized to {new_size_kb:.1f} KB")
 
         return compressed_bytes
+
+
+    def create_trace_comparison_image(
+        self,
+        trace_amplitudes: np.ndarray,
+        sample_start: float,
+        sample_end: float,
+        sample_interval: float,
+        well_name: str,
+        sample_unit: str = "ms",
+        log_curves: Optional[Dict[str, Dict]] = None,
+        formation_tops: Optional[List[Dict]] = None,
+        correlations: Optional[Dict[str, Dict]] = None,
+        colormap: str = "seismic",
+    ) -> bytes:
+        """Create a side-by-side trace comparison image.
+
+        Panels:
+        - Left: Seismic wiggle trace with fill (positive=red, negative=blue)
+        - Middle (optional): One panel per log curve in TWT
+        - Formation tops as horizontal tick marks across all panels
+
+        Args:
+            trace_amplitudes: 1D seismic trace values
+            sample_start: First sample coordinate (from VDS)
+            sample_end: Last sample coordinate (from VDS)
+            sample_interval: Sample spacing (from VDS)
+            well_name: Well name for title
+            sample_unit: "ms" or "m" (from VDS)
+            log_curves: Dict of {curve_name: {"twt_values": [...], "curve_values": [...]}}
+            formation_tops: List of {"name": str, "twt_ms": float}
+            colormap: Color scheme name
+        """
+        num_panels = 1 + (len(log_curves) if log_curves else 0)
+        fig_width = 3 + 2.5 * num_panels
+        fig, axes = plt.subplots(
+            1, num_panels,
+            sharey=True,
+            figsize=(min(fig_width, 14), 10),
+            gridspec_kw={"wspace": 0.05},
+        )
+        if num_panels == 1:
+            axes = [axes]
+
+        # Time/depth axis for seismic trace — derived from VDS metadata
+        num_samples = len(trace_amplitudes)
+        twt_axis = np.linspace(sample_start, sample_end, num_samples)
+
+        # Y-axis label — use proper abbreviation
+        y_label = "TWT (ms)" if sample_unit == "ms" else "Depth (m)" if sample_unit == "m" else sample_unit.upper()
+
+        # --- Panel 1: Seismic wiggle trace ---
+        ax0 = axes[0]
+        amp = trace_amplitudes
+        # Normalize for display
+        amp_abs_max = np.nanmax(np.abs(amp))
+        amp_max = amp_abs_max if amp_abs_max > 0 else 1.0
+        amp_norm = amp / amp_max
+
+        ax0.fill_betweenx(twt_axis, 0, amp_norm, where=(amp_norm > 0),
+                          facecolor='#FF4444', alpha=0.6)
+        ax0.fill_betweenx(twt_axis, 0, amp_norm, where=(amp_norm < 0),
+                          facecolor='#4444FF', alpha=0.6)
+        ax0.plot(amp_norm, twt_axis, color='black', linewidth=0.5)
+        ax0.axvline(0, color='gray', linewidth=0.3, linestyle='--')
+        ax0.set_xlim(-1.3, 1.3)
+        ax0.set_ylim(sample_end, sample_start)  # Inverted (deeper = lower)
+        ax0.set_ylabel(y_label)
+        ax0.set_title("Seismic Trace", fontsize=9, fontweight='bold')
+        ax0.set_xlabel("Amplitude")
+        ax0.tick_params(labelsize=7)
+
+        # --- Log curve panels ---
+        if log_curves:
+            for i, (curve_name, curve_data) in enumerate(log_curves.items()):
+                ax = axes[1 + i]
+                twt_vals = np.array(curve_data.get("twt_values", []))
+                curve_vals = np.array(curve_data.get("curve_values", []))
+
+                if len(twt_vals) > 0 and len(curve_vals) > 0:
+                    # Subsample to figure pixel height — more points than vertical
+                    # pixels just overlap without adding visual information
+                    fig_height_px = int(fig.get_figheight() * fig.dpi)
+                    if len(twt_vals) > fig_height_px:
+                        step = max(1, len(twt_vals) // fig_height_px)
+                        twt_vals = twt_vals[::step]
+                        curve_vals = curve_vals[::step]
+
+                    ax.plot(curve_vals, twt_vals, color='black', linewidth=0.6)
+
+                    # Curve-specific fill
+                    upper = curve_name.upper()
+                    if upper in ('GR', 'SP', 'VSH'):
+                        val_mid = (np.nanmin(curve_vals) + np.nanmax(curve_vals)) / 2
+                        ax.fill_betweenx(twt_vals, val_mid, curve_vals,
+                                         where=(curve_vals < val_mid),
+                                         facecolor='#FFD700', alpha=0.4)
+                        ax.fill_betweenx(twt_vals, val_mid, curve_vals,
+                                         where=(curve_vals >= val_mid),
+                                         facecolor='#808080', alpha=0.4)
+                    elif upper in ('ILD', 'ILM', 'LLD', 'LLS', 'RT', 'RXO', 'RD', 'RM'):
+                        safe = np.clip(curve_vals, 0.01, None)
+                        ax.clear()
+                        ax.semilogx(safe, twt_vals, color='black', linewidth=0.6)
+                    else:
+                        val_mid = (np.nanmin(curve_vals) + np.nanmax(curve_vals)) / 2
+                        ax.fill_betweenx(twt_vals, val_mid, curve_vals,
+                                         facecolor='#87CEEB', alpha=0.3)
+
+                ax.set_ylim(sample_end, sample_start)
+
+                # Title with correlation if available
+                corr_info = (correlations or {}).get(curve_name)
+                if corr_info and corr_info.get("correlation_coefficient") is not None:
+                    r_val = corr_info["correlation_coefficient"]
+                    interp = corr_info["interpretation"]
+                    # Color: green for strong, yellow for moderate, red for weak/negligible
+                    abs_r = abs(r_val)
+                    r_color = '#22c55e' if abs_r >= 0.6 else '#eab308' if abs_r >= 0.3 else '#ef4444'
+                    ax.set_title(f"{curve_name}  r={r_val:.2f}", fontsize=9, fontweight='bold')
+                    ax.set_xlabel(f"{interp} ({corr_info['method']})", fontsize=7, color=r_color)
+                else:
+                    ax.set_title(curve_name, fontsize=9, fontweight='bold')
+
+                ax.tick_params(labelsize=7)
+
+        # --- Formation tops across all panels ---
+        if formation_tops:
+            # Sort by TWT for stagger computation
+            sorted_tops = sorted(formation_tops, key=lambda t: t.get("twt_ms", 0))
+
+            # Stagger labels to avoid overlap — alternate left/right offset
+            min_spacing = (sample_end - sample_start) * 0.02  # 2% of display range
+            prev_twt = -9999.0
+
+            for idx, top in enumerate(sorted_tops):
+                twt = top.get("twt_ms")
+                name = top.get("name", "")
+                if twt is None:
+                    continue
+
+                for ax in axes:
+                    ax.axhline(twt, color='#00FF00', linewidth=0.6, alpha=0.5, zorder=3)
+
+                # Stagger: if too close to previous, offset horizontally
+                x_base = axes[0].get_xlim()[0] + 0.05
+                va = 'bottom'
+                if twt - prev_twt < min_spacing and prev_twt > -9999:
+                    # Offset to the right to avoid overlap
+                    x_base = axes[0].get_xlim()[0] + 0.5
+                    va = 'top'
+
+                axes[0].text(
+                    x_base, twt, name,
+                    fontsize=5, color='#00FF00', fontweight='bold',
+                    va=va, ha='left', zorder=4,
+                    bbox=dict(boxstyle='round,pad=0.1', facecolor='black', alpha=0.7),
+                )
+                prev_twt = twt
+
+        fig.suptitle(f"Well: {well_name}", fontsize=11, fontweight='bold')
+        plt.tight_layout()
+        img_bytes = self._fig_to_bytes(fig)
+        plt.close(fig)
+        return img_bytes
 
 
 # Global visualizer instance

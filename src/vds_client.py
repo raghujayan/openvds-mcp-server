@@ -2637,6 +2637,106 @@ class VDSClient:
             logger.error(f"Error extracting CRS from VDS: {e}")
             return None
 
+    async def extract_trace(
+        self,
+        survey_id: str,
+        inline: float,
+        crossline: float,
+    ) -> Dict[str, Any]:
+        """Extract a single seismic trace at the given IL/XL position.
+
+        Snaps to nearest valid grid point using axis descriptors.
+        Returns all samples along the sample axis.
+
+        Args:
+            survey_id: Survey identifier (path or sd:// URL)
+            inline: Requested inline number (snapped to nearest valid)
+            crossline: Requested crossline number (snapped to nearest valid)
+
+        Returns:
+            Dict with amplitudes, sample metadata, and actual IL/XL.
+        """
+        try:
+            vds_handle = self._get_vds_handle(survey_id)
+            layout = openvds.getLayout(vds_handle)
+            access_manager = openvds.getAccessManager(vds_handle)
+
+            # Dimension sizes
+            num_samples = layout.getDimensionNumSamples(self.SAMPLE_DIM)
+            num_crosslines = layout.getDimensionNumSamples(self.CROSSLINE_DIM)
+            num_inlines = layout.getDimensionNumSamples(self.INLINE_DIM)
+
+            # Axis descriptors — all metadata derived, never hardcoded
+            sample_axis = layout.getAxisDescriptor(self.SAMPLE_DIM)
+            crossline_axis = layout.getAxisDescriptor(self.CROSSLINE_DIM)
+            inline_axis = layout.getAxisDescriptor(self.INLINE_DIM)
+
+            # Snap to nearest valid grid point
+            il_idx = self._safe_coordinate_to_index(inline_axis, inline, num_inlines - 1)
+            xl_idx = self._safe_coordinate_to_index(crossline_axis, crossline, num_crosslines - 1)
+
+            # Convert back to actual coordinate (snapped)
+            il_actual = inline_axis.getCoordinateMin() + il_idx * inline_axis.getCoordinateStep()
+            xl_actual = crossline_axis.getCoordinateMin() + xl_idx * crossline_axis.getCoordinateStep()
+
+            # Validate bounds
+            if il_idx < 0 or il_idx >= num_inlines:
+                return {"error": f"Inline {inline} (index {il_idx}) outside survey bounds [0, {num_inlines - 1}]"}
+            if xl_idx < 0 or xl_idx >= num_crosslines:
+                return {"error": f"Crossline {crossline} (index {xl_idx}) outside survey bounds [0, {num_crosslines - 1}]"}
+
+            # Extract a single trace: 1x1 column at (il_idx, xl_idx), all samples
+            voxel_min = (0, xl_idx, il_idx)
+            voxel_max = (num_samples, xl_idx + 1, il_idx + 1)
+
+            request = access_manager.requestVolumeSubset(
+                voxel_min, voxel_max,
+                format=openvds.VolumeDataChannelDescriptor.Format.Format_R32,
+                dimensionsND=openvds.DimensionsND.Dimensions_012,
+            )
+
+            # Wait for data
+            await self._safe_wait_for_completion(request)
+
+            # Get the data as a 1D array
+            data = np.array(request.data, dtype=np.float32).flatten()
+
+            # Sample axis metadata — derived from VDS, never hardcoded
+            sample_start = float(sample_axis.getCoordinateMin())
+            sample_end = float(sample_axis.getCoordinateMax())
+            sample_interval = float(sample_axis.getCoordinateStep())
+
+            # Determine sample unit from axis name and unit string
+            sample_name = sample_axis.getName().lower() if hasattr(sample_axis, 'getName') else ""
+            sample_unit_str = sample_axis.getUnit().lower() if hasattr(sample_axis, 'getUnit') else ""
+            combined = f"{sample_name} {sample_unit_str}"
+            if "time" in combined or "twt" in combined or "millisecond" in combined or sample_unit_str == "ms":
+                sample_unit = "ms"
+            elif "depth" in combined or "meter" in combined or sample_unit_str in ("m", "ft"):
+                sample_unit = "m"
+            else:
+                # Fallback: check survey metadata for vertical domain
+                survey = await self.get_survey_metadata(survey_id, include_stats=False)
+                vd = survey.get("vertical_domain", "").lower()
+                sample_unit = "m" if vd == "depth" else "ms"
+
+            return {
+                "amplitudes": data.tolist(),
+                "sample_start": sample_start,
+                "sample_end": sample_end,
+                "sample_interval": sample_interval,
+                "sample_count": len(data),
+                "sample_unit": sample_unit,
+                "inline_actual": int(il_actual),
+                "crossline_actual": int(xl_actual),
+                "inline_requested": float(inline),
+                "crossline_requested": float(crossline),
+            }
+
+        except Exception as e:
+            logger.error(f"Error extracting trace at IL={inline}, XL={crossline} for {survey_id}: {e}", exc_info=True)
+            return {"error": f"Trace extraction failed: {str(e)}"}
+
     def __del__(self):
         """Clean up VDS handles on deletion"""
         for handle in self.vds_handles.values():

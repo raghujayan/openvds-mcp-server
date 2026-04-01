@@ -12,7 +12,7 @@ Inverting this gives IL/XL from any XY point.
 
 import logging
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Any
 
 import numpy as np
 
@@ -87,4 +87,112 @@ def xy_to_inline_crossline(
         inline=round(il, 1),
         crossline=round(xl, 1),
         inside_survey=inside,
+    )
+
+
+def compute_well_survey_position(
+    well_lat: Any,
+    well_lon: Any,
+    vds_handle: Any,
+    crs_extractor: Any = None,
+) -> Optional[WellPosition]:
+    """Compute a well's inline/crossline position in a survey from lat/lon.
+
+    Full pipeline:
+    1. Extract CRS WKT from VDS metadata via crs_extractor
+    2. Transform WGS84 (lat/lon) to survey CRS via pyproj
+    3. Solve affine transform for IL/XL using VDS origin + spacing vectors
+    4. Report inside_survey flag
+
+    Args:
+        well_lat: WGS84 latitude (float or string — defensively converted)
+        well_lon: WGS84 longitude
+        vds_handle: Open VDS handle (openvds handle object)
+        crs_extractor: Callable(vds_handle) -> dict with keys:
+            origin, inline_spacing, crossline_spacing, crs_wkt.
+            If None, uses vds_client.extract_crs_from_vds pattern.
+
+    Returns:
+        WellPosition with inline, crossline, inside_survey.
+        None if CRS missing, coordinates invalid, or transform fails.
+    """
+    # Defensive type conversion for coordinates
+    try:
+        lat = float(well_lat) if well_lat is not None else None
+        lon = float(well_lon) if well_lon is not None else None
+    except (TypeError, ValueError) as e:
+        logger.warning(f"Invalid well coordinates: lat={well_lat}, lon={well_lon}: {e}")
+        return None
+
+    if lat is None or lon is None:
+        logger.warning("Well has no coordinates (lat or lon is None)")
+        return None
+
+    # Extract CRS from VDS metadata
+    try:
+        if crs_extractor is not None:
+            crs = crs_extractor(vds_handle)
+        else:
+            # Try the standard VDSClient pattern
+            import openvds as _ovds
+            metadata_keys = {
+                'origin': 'SurveyCoordinateSystem/Origin',
+                'inline_spacing': 'SurveyCoordinateSystem/InlineSpacing',
+                'crossline_spacing': 'SurveyCoordinateSystem/CrosslineSpacing',
+                'crs_wkt': 'SurveyCoordinateSystem/CRSWkt',
+            }
+            layout = _ovds.getLayout(vds_handle)
+            crs = {}
+            for key, meta_key in metadata_keys.items():
+                try:
+                    cat, name = meta_key.rsplit('/', 1)
+                    val = layout.getMetadataDoubleVector2(cat, name) if 'Spacing' in name or 'Origin' in name \
+                        else layout.getMetadataString(cat, name)
+                    if hasattr(val, '__len__') and len(val) == 2:
+                        crs[key] = (val[0], val[1])
+                    else:
+                        crs[key] = val
+                except Exception:
+                    pass
+    except Exception as e:
+        logger.warning(f"Failed to extract CRS from VDS: {e}")
+        return None
+
+    if not crs or 'origin' not in crs or 'inline_spacing' not in crs or 'crossline_spacing' not in crs:
+        logger.warning("VDS lacks CRS metadata (origin/spacing) — cannot compute well position")
+        return None
+
+    # Transform WGS84 to survey CRS
+    try:
+        from pyproj import CRS as ProjCRS, Transformer
+
+        # Parse CRS from VDS WKT — never hardcode EPSG
+        if crs.get('crs_wkt'):
+            survey_crs = ProjCRS.from_wkt(crs['crs_wkt'])
+        else:
+            logger.warning("VDS has no CRS WKT — cannot transform coordinates")
+            return None
+
+        transformer = Transformer.from_crs("EPSG:4326", survey_crs, always_xy=True)
+        well_e, well_n = transformer.transform(lon, lat)
+    except Exception as e:
+        logger.warning(f"Coordinate transform failed: {e}")
+        return None
+
+    # Get IL/XL ranges from VDS layout
+    try:
+        import openvds as _ovds
+        layout = _ovds.getLayout(vds_handle)
+        il_range = (layout.getAxisDescriptor(2).getCoordinateMin(),
+                    layout.getAxisDescriptor(2).getCoordinateMax())
+        xl_range = (layout.getAxisDescriptor(1).getCoordinateMin(),
+                    layout.getAxisDescriptor(1).getCoordinateMax())
+    except Exception as e:
+        logger.warning(f"Failed to get axis ranges from VDS: {e}")
+        return None
+
+    return xy_to_inline_crossline(
+        well_e, well_n,
+        crs['origin'], crs['inline_spacing'], crs['crossline_spacing'],
+        il_range, xl_range,
     )

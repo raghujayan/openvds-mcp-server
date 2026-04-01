@@ -26,6 +26,8 @@ from .api import scaleout_tools
 from .api import datahub_tools
 from .api import settings
 from .api import osdu_tools, osdu_settings
+from .api import traces
+from .api import wells
 from .settings_store import get_settings_store
 
 # Configure logging
@@ -120,6 +122,8 @@ app.include_router(datahub_tools.router)
 app.include_router(settings.router)
 app.include_router(osdu_tools.router)
 app.include_router(osdu_settings.router)
+app.include_router(traces.router)
+app.include_router(wells.router)
 
 
 # ============================================================================

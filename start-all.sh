@@ -141,13 +141,12 @@ start_docker_services() {
     # Build MCP image if needed
     if ! docker images | grep -q openvds-mcp-server; then
         echo -e "${YELLOW}Building OpenVDS MCP server image...${NC}"
-        docker build --platform linux/amd64 -t openvds-mcp-server:latest . 2>&1 | tail -5
+        docker build -t openvds-mcp-server:latest . 2>&1 | tail -5
     fi
 
     # Start MCP container with detected mounts
     echo -e "${YELLOW}Starting MCP container with available mounts...${NC}"
     docker run -d \
-        --platform linux/amd64 \
         --name openvds-mcp-server \
         -v "$(pwd)/src:/app/src:ro" \
         $VOLUME_ARGS \

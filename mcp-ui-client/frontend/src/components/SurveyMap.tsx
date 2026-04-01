@@ -15,8 +15,16 @@ interface VDSSurvey {
   geo_location: GeoLocation;
 }
 
+interface WellMarker {
+  id: string;
+  name: string;
+  lat: number | null;
+  lon: number | null;
+}
+
 interface SurveyMapProps {
   onSurveySelect?: (surveyId: string, surveyName: string) => void;
+  onWellSelect?: (wellName: string) => void;
   height?: string;
 }
 
@@ -33,15 +41,20 @@ const API_BASE = 'http://localhost:8000';
 /**
  * SurveyMap - Custom React map with OpenStreetMap tiles (FREE FOREVER)
  */
-export const SurveyMap: React.FC<SurveyMapProps> = ({ 
+export const SurveyMap: React.FC<SurveyMapProps> = ({
   onSurveySelect,
+  onWellSelect,
   height = '100%'
 }) => {
   const [surveys, setSurveys] = useState<VDSSurvey[]>([]);
+  const [wells, setWells] = useState<WellMarker[]>([]);
+  const [showWells, setShowWells] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedSurvey, setSelectedSurvey] = useState<VDSSurvey | null>(null);
+  const [selectedWell, setSelectedWell] = useState<WellMarker | null>(null);
   const [hoveredCluster, setHoveredCluster] = useState<Cluster | null>(null);
+  const [hoveredWell, setHoveredWell] = useState<WellMarker | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{x: number, y: number} | null>(null);
   
   // Map state
@@ -69,9 +82,29 @@ export const SurveyMap: React.FC<SurveyMapProps> = ({
     }
   }, []);
 
+  // Fetch wells from OSDU
+  const fetchWells = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/wells/geo`);
+      if (response.ok) {
+        const data = await response.json();
+        setWells(data.wells || []);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch wells:', err);
+    }
+  }, []);
+
   useEffect(() => {
     fetchSurveys();
-  }, [fetchSurveys]);
+    fetchWells();
+  }, [fetchSurveys, fetchWells]);
+
+  // Wells with valid coordinates for rendering
+  const renderedWells = useMemo(
+    () => wells.filter((w) => w.lat !== null && w.lon !== null),
+    [wells]
+  );
 
   // Cluster surveys based on zoom
   const clusters = useMemo(() => {
@@ -276,6 +309,23 @@ export const SurveyMap: React.FC<SurveyMapProps> = ({
           <span style={{ color: '#9ca3af', fontSize: '13px' }}>
             {loading ? 'Loading...' : `${surveys.length} surveys`}
           </span>
+          {wells.length > 0 && (
+            <button
+              onClick={() => setShowWells(!showWells)}
+              style={{
+                padding: '2px 8px',
+                backgroundColor: showWells ? '#006064' : '#3a4149',
+                border: `1px solid ${showWells ? '#00e5ff' : 'rgba(255,255,255,0.1)'}`,
+                borderRadius: '12px',
+                color: showWells ? '#00e5ff' : '#6b7280',
+                cursor: 'pointer',
+                fontSize: '12px',
+                transition: 'all 0.15s',
+              }}
+            >
+              {renderedWells.length} wells
+            </button>
+          )}
         </div>
         
         <div style={{ display: 'flex', gap: '4px' }}>
@@ -389,6 +439,109 @@ export const SurveyMap: React.FC<SurveyMapProps> = ({
           );
         })}
 
+        {/* Well Markers — diamond shape, cyan */}
+        {showWells && renderedWells.map(well => {
+          const pos = latLonToPixel(well.lat!, well.lon!, containerSize.width, containerSize.height);
+          if (pos.x < -50 || pos.x > containerSize.width + 50 ||
+              pos.y < -50 || pos.y > containerSize.height + 50) return null;
+
+          const isSelected = selectedWell?.id === well.id;
+          const size = 12;
+          return (
+            <div
+              key={`well-${well.id}`}
+              style={{
+                position: 'absolute',
+                left: pos.x - size / 2,
+                top: pos.y - size / 2,
+                width: size,
+                height: size,
+                backgroundColor: isSelected ? '#ffffff' : '#00e5ff',
+                border: `2px solid ${isSelected ? '#00e5ff' : '#006064'}`,
+                transform: 'rotate(45deg)',
+                cursor: 'pointer',
+                zIndex: 15,
+                boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedWell(isSelected ? null : well);
+                setSelectedSurvey(null);
+              }}
+              onMouseEnter={(e) => {
+                setHoveredWell(well);
+                setTooltipPos({ x: e.clientX, y: e.clientY });
+              }}
+              onMouseLeave={() => {
+                setHoveredWell(null);
+                setTooltipPos(null);
+              }}
+            />
+          );
+        })}
+
+        {/* Well Popup */}
+        {selectedWell && (() => {
+          const pos = latLonToPixel(selectedWell.lat!, selectedWell.lon!, containerSize.width, containerSize.height);
+          return (
+            <div style={{
+              position: 'absolute',
+              left: pos.x + 15,
+              top: pos.y - 30,
+              backgroundColor: '#1f2937',
+              border: '1px solid #00e5ff',
+              borderRadius: '8px',
+              padding: '12px',
+              color: '#cedfe7',
+              fontSize: '13px',
+              minWidth: '180px',
+              zIndex: 20,
+              boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+            }}>
+              <div style={{ fontWeight: 700, marginBottom: '6px', color: '#00e5ff' }}>
+                {selectedWell.name}
+              </div>
+              <div style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '8px' }}>
+                {selectedWell.lat?.toFixed(4)}, {selectedWell.lon?.toFixed(4)}
+              </div>
+              <button
+                onClick={() => {
+                  onWellSelect?.(selectedWell.name);
+                  setSelectedWell(null);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '6px',
+                  backgroundColor: '#00838f',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                Extract Trace
+              </button>
+              <button
+                onClick={() => setSelectedWell(null)}
+                style={{
+                  width: '100%',
+                  padding: '4px',
+                  backgroundColor: 'transparent',
+                  color: '#6b7280',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '11px',
+                  marginTop: '4px',
+                }}
+              >
+                Close
+              </button>
+            </div>
+          );
+        })()}
+
         {/* Tooltip */}
         {hoveredCluster && tooltipPos && (
           <div style={{
@@ -426,6 +579,27 @@ export const SurveyMap: React.FC<SurveyMapProps> = ({
                 <div style={{ fontSize: '12px', color: '#9ca3af' }}>Click to zoom in</div>
               </>
             )}
+          </div>
+        )}
+
+        {/* Well Tooltip */}
+        {hoveredWell && !hoveredCluster && tooltipPos && (
+          <div style={{
+            position: 'fixed',
+            left: tooltipPos.x + 15,
+            top: tooltipPos.y - 10,
+            backgroundColor: '#1f2937',
+            border: '1px solid #00e5ff',
+            borderRadius: '6px',
+            padding: '8px 12px',
+            color: '#cedfe7',
+            fontSize: '12px',
+            zIndex: 1000,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+            pointerEvents: 'none'
+          }}>
+            <div style={{ fontWeight: 600, color: '#00e5ff' }}>{hoveredWell.name}</div>
+            <div style={{ fontSize: '11px', color: '#9ca3af' }}>Click for details</div>
           </div>
         )}
 
