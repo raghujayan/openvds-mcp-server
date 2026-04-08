@@ -1,0 +1,631 @@
+"""VERITY ChatInterceptor.
+
+Intercepts each tool call during the chat loop, creates an ActivityInstance,
+computes the mass function from real tool results, and builds the session DAG.
+
+Reference: SDD Section 11.1
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from datetime import datetime, UTC
+from typing import Any, Dict, List, Optional
+
+from verity.core.activity import ActivityDAG
+from verity.core.models import (
+    ActivityInstance, DataRef, MassFunction, ThresholdConfig,
+    ValidationResult, RuleOutcome,
+)
+from verity.core.mass_functions import (
+    seismic_extraction_mass, amplitude_analysis_mass, snr_mass,
+    coherence_mass, lateral_continuity_mass, log_curve_quality_mass,
+    well_seismic_tie_mass, formation_top_mass,
+)
+from verity.core.templates import get_template
+from verity.persistence.store import PersistenceStore
+from verity.persistence.sync import SyncAdapter
+
+# Passthrough mass: total ignorance (no evidence from this tool)
+_PASSTHROUGH_MASS = MassFunction(m_h=0.0, m_not_h=0.0, m_theta=1.0)
+
+# Empty validation result (no rules evaluated at tool-call time)
+_EMPTY_VALIDATION = ValidationResult(
+    rules_evaluated=[], remediation_attempted=False, remediation_succeeded=False,
+)
+
+# ---------------------------------------------------------------------------
+# Tool-name → template-id mapping (SDD Section 11.1.1)
+# ---------------------------------------------------------------------------
+
+_TOOL_TEMPLATE_MAP: Dict[str, str] = {
+    # Seismic extraction (MCP server tools)
+    "get_inline": "seismic_extraction",
+    "get_crossline": "seismic_extraction",
+    "get_timeslice": "seismic_extraction",
+    "extract_inline": "seismic_extraction",
+    "extract_crossline": "seismic_extraction",
+    "extract_inline_image": "seismic_extraction",
+    "extract_crossline_image": "seismic_extraction",
+    "extract_timeslice_image": "seismic_extraction",
+    "extract_volume_subset": "seismic_extraction",
+    "extract_window": "seismic_extraction",
+    "extract_trace_at_well": "seismic_extraction",
+    # Agent-based extraction
+    "agent_start_extraction": "metadata_query",  # starts async job, no seismic data
+    "agent_get_results": "seismic_extraction",   # returns images + statistics
+    # Metadata
+    "get_survey_metadata": "metadata_query",
+    "get_survey_info": "metadata_query",
+    "search_surveys": "metadata_query",
+    "get_survey_stats": "metadata_query",
+    "get_facets": "metadata_query",
+    "get_cache_stats": "metadata_query",
+    "survey_discovery": "metadata_query",
+    # OSDU metadata/search
+    "osdu_search_surveys": "metadata_query",
+    "osdu_search_records": "metadata_query",
+    "osdu_get_record": "metadata_query",
+    "osdu_list_subprojects": "metadata_query",
+    "osdu_list_datasets": "metadata_query",
+    # Seismic attributes / validation
+    "compute_amplitude_stats": "amplitude_analysis",
+    "get_statistics": "amplitude_analysis",
+    "compute_global_stats": "amplitude_analysis",
+    "validate_extracted_statistics": "amplitude_analysis",
+    "check_statistical_consistency": "amplitude_analysis",
+    "compute_lateral_continuity": "spatial_analysis",
+    "compute_coherence": "coherence_check",
+    "compute_snr": "snr_computation",
+    "detect_outliers": "amplitude_analysis",
+    # Spatial
+    "verify_spatial_coordinates": "metadata_query",
+    "validate_vds_metadata": "metadata_query",
+    # Well data
+    "get_well_log": "log_extraction",
+    "extract_log": "log_extraction",
+    "get_formation_tops": "formation_pick",
+    "compute_well_tie": "well_seismic_tie",
+    "osdu_list_wells": "metadata_query",
+    "osdu_get_well_info": "log_extraction",
+    "osdu_get_well_logs": "log_extraction",
+    "osdu_get_well_checkshots": "log_extraction",
+    # Agent control (no evidence — passthrough)
+    "agent_get_status": "metadata_query",
+    "agent_pause": "metadata_query",
+    "agent_resume": "metadata_query",
+}
+
+# Well-related tools (for tracking well_data_refs in context)
+_WELL_TOOLS = {
+    "get_well_log", "extract_log", "get_formation_tops", "compute_well_tie",
+    "extract_trace_at_well", "osdu_get_well_info", "osdu_get_well_logs",
+    "osdu_get_well_checkshots", "osdu_list_wells",
+}
+
+
+# ---------------------------------------------------------------------------
+# Stats extraction from tool results (SDD Section 11.1.2)
+# ---------------------------------------------------------------------------
+
+def _normalize_tool_result(tool_result: Any) -> dict:
+    """Normalize tool result to a dict, handling MCP content block lists.
+
+    MCP tools often return a list of content blocks (TextContent, ImageContent).
+    We extract JSON from text blocks and merge them into a single dict.
+    """
+    if isinstance(tool_result, dict):
+        return tool_result
+
+    if isinstance(tool_result, list):
+        merged: dict = {}
+        for item in tool_result:
+            if isinstance(item, dict) and item.get("type") == "text":
+                text = item.get("text", "")
+                try:
+                    import json
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict):
+                        merged.update(parsed)
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            elif hasattr(item, "text"):
+                # MCP TextContent object
+                try:
+                    import json
+                    parsed = json.loads(item.text)
+                    if isinstance(parsed, dict):
+                        merged.update(parsed)
+                except (json.JSONDecodeError, ValueError, AttributeError):
+                    pass
+        if merged:
+            return merged
+
+    return {}
+
+
+def _extract_stats(tool_result: Any) -> dict:
+    """Extract mass-function-relevant stats from a tool result dict."""
+    tool_result = _normalize_tool_result(tool_result)
+    if not tool_result:
+        return {}
+
+    stats: dict = {}
+
+    # Check nested locations for seismic stats
+    for source in [
+        tool_result.get("statistics", {}),
+        tool_result.get("data_summary", {}),
+        tool_result.get("_seismic_cop_validation", {}),
+        tool_result,
+    ]:
+        if not isinstance(source, dict):
+            continue
+        for key in (
+            "dynamic_range_db", "null_trace_ratio", "snr_db",
+            "coherence_drop", "trace_count",
+            "continuity_ratio", "amplitude_correlation",
+            "anomaly_mean", "background_mean", "background_std",
+            "null_ratio", "value_range", "sampling_interval",
+            "correlation_coefficient", "time_shift_ms",
+            "num_confirming_curves", "pick_method",
+            "contrast_ratio",
+            # Additional keys from MCP tool results (for diagnostics)
+            "amplitude_range", "mean_amplitude", "std_amplitude",
+            "null_traces",
+        ):
+            if key in source and key not in stats:
+                stats[key] = source[key]
+
+    # dynamic_range_db and null_trace_ratio are computed by the MCP extraction
+    # tools from the actual buffer data. The interceptor reads them directly —
+    # it does NOT estimate or derive them from other stats.
+
+    # Compute contrast_ratio if components are present
+    if "contrast_ratio" not in stats:
+        am = stats.get("anomaly_mean")
+        bm = stats.get("background_mean")
+        bs = stats.get("background_std")
+        if am is not None and bm is not None and bs is not None and bs != 0:
+            stats["contrast_ratio"] = abs(am - bm) / bs
+
+    return stats
+
+
+def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdConfig) -> dict:
+    """Build human-readable diagnostics for mass function computation."""
+    diag: dict = {"template": template_id, "inputs": {}, "steps": [], "result": "passthrough (no data)"}
+
+    if template_id == "seismic_extraction":
+        dr = stats.get("dynamic_range_db")
+        nr = stats.get("null_trace_ratio")
+        if dr is not None and nr is not None:
+            cfg = config.seismic_extraction
+            dr, nr = float(dr), float(nr)
+            diag["inputs"] = {"dynamic_range_db": round(dr, 1), "null_trace_ratio": round(nr, 4)}
+            data_quality = 1.0 - nr
+            if dr >= cfg.dynamic_range_excellent_db:
+                sq, label = 0.9, f"excellent (>= {cfg.dynamic_range_excellent_db} dB)"
+            elif dr >= cfg.dynamic_range_good_db:
+                sq, label = 0.7, f"good (>= {cfg.dynamic_range_good_db} dB)"
+            elif dr >= cfg.dynamic_range_fair_db:
+                sq, label = 0.5, f"fair (>= {cfg.dynamic_range_fair_db} dB)"
+            else:
+                sq, label = 0.3, f"poor (< {cfg.dynamic_range_fair_db} dB)"
+            diag["steps"] = [
+                f"data_quality = 1.0 - {nr:.4f} = {data_quality:.4f}",
+                f"signal_quality = {sq} ({label})",
+                f"m(H) = {data_quality:.4f} x {sq} x {cfg.belief_cap} = {data_quality * sq * cfg.belief_cap:.4f}",
+            ]
+            diag["result"] = f"m(H)={data_quality * sq * cfg.belief_cap:.3f}"
+            if "amplitude_range" in stats:
+                diag["inputs"]["amplitude_range"] = stats["amplitude_range"]
+
+    elif template_id == "amplitude_analysis":
+        cr = stats.get("contrast_ratio")
+        if cr is not None:
+            cfg = config.amplitude_analysis
+            cr = float(cr)
+            diag["inputs"] = {"contrast_ratio": round(cr, 3)}
+            if cr >= cfg.sigma_strong:
+                diag["result"] = f"strong anomaly (>= {cfg.sigma_strong}sigma) -> m(H)=0.60"
+            elif cr >= cfg.sigma_notable:
+                diag["result"] = f"notable anomaly (>= {cfg.sigma_notable}sigma) -> m(H)=0.45"
+            elif cr >= cfg.sigma_marginal:
+                diag["result"] = f"marginal anomaly (>= {cfg.sigma_marginal}sigma) -> m(H)=0.30"
+            else:
+                diag["result"] = f"weak anomaly (< {cfg.sigma_marginal}sigma) -> m(H)=0.15"
+
+    elif template_id == "snr_computation":
+        snr = stats.get("snr_db")
+        if snr is not None:
+            cfg = config.snr
+            snr = float(snr)
+            diag["inputs"] = {"snr_db": round(snr, 1)}
+            if snr >= cfg.excellent_db:
+                diag["result"] = f"excellent SNR (>= {cfg.excellent_db} dB) -> m(H)=0.70"
+            elif snr >= cfg.good_db:
+                diag["result"] = f"good SNR (>= {cfg.good_db} dB) -> m(H)=0.55"
+            elif snr >= cfg.marginal_db:
+                diag["result"] = f"marginal SNR (>= {cfg.marginal_db} dB) -> m(H)=0.35"
+            else:
+                diag["result"] = f"poor SNR (< {cfg.marginal_db} dB) -> m(H)=0.15"
+
+    elif template_id == "coherence_check":
+        cd = stats.get("coherence_drop")
+        tc = stats.get("trace_count")
+        if cd is not None and tc is not None:
+            diag["inputs"] = {"coherence_drop": round(float(cd), 3), "trace_count": int(tc)}
+            diag["result"] = f"coherence_drop={float(cd):.3f}, traces={int(tc)}"
+
+    elif template_id == "log_extraction":
+        nr = stats.get("null_ratio")
+        vr = stats.get("value_range")
+        si = stats.get("sampling_interval")
+        if nr is not None and vr is not None and si is not None:
+            diag["inputs"] = {"null_ratio": float(nr), "value_range": float(vr), "sampling_interval": float(si)}
+
+    elif template_id == "metadata_query":
+        diag["result"] = "metadata only (no seismic evidence)"
+
+    return diag
+
+
+def _compute_mass(template_id: str, stats: dict, config: ThresholdConfig) -> MassFunction:
+    """Compute mass function for a template given extracted stats."""
+    try:
+        if template_id == "seismic_extraction":
+            dr = stats.get("dynamic_range_db")
+            nr = stats.get("null_trace_ratio")
+            if dr is not None and nr is not None:
+                return seismic_extraction_mass(float(dr), float(nr), config)
+
+        elif template_id == "amplitude_analysis":
+            cr = stats.get("contrast_ratio")
+            if cr is not None:
+                return amplitude_analysis_mass(float(cr), config)
+
+        elif template_id == "snr_computation":
+            snr = stats.get("snr_db")
+            if snr is not None:
+                return snr_mass(float(snr), config)
+
+        elif template_id == "coherence_check":
+            cd = stats.get("coherence_drop")
+            tc = stats.get("trace_count")
+            if cd is not None and tc is not None:
+                return coherence_mass(float(cd), int(tc), config)
+
+        elif template_id == "spatial_analysis":
+            cr = stats.get("continuity_ratio")
+            ac = stats.get("amplitude_correlation")
+            if cr is not None and ac is not None:
+                return lateral_continuity_mass(float(cr), float(ac), config)
+
+        elif template_id == "log_extraction":
+            nr = stats.get("null_ratio")
+            vr = stats.get("value_range")
+            si = stats.get("sampling_interval")
+            if nr is not None and vr is not None and si is not None:
+                return log_curve_quality_mass(float(nr), float(vr), float(si), config)
+
+        elif template_id == "well_seismic_tie":
+            cc = stats.get("correlation_coefficient")
+            ts = stats.get("time_shift_ms")
+            if cc is not None and ts is not None:
+                return well_seismic_tie_mass(float(cc), float(ts), config)
+
+        elif template_id == "formation_pick":
+            nc = stats.get("num_confirming_curves")
+            pm = stats.get("pick_method", "auto")
+            if nc is not None:
+                return formation_top_mass(int(nc), str(pm), config)
+
+    except (ValueError, TypeError, ZeroDivisionError):
+        pass
+
+    return _PASSTHROUGH_MASS
+
+
+# ---------------------------------------------------------------------------
+# ChatInterceptor
+# ---------------------------------------------------------------------------
+
+# Template categories for DAG edge logic
+_METADATA_TEMPLATES = {"metadata_query"}
+_EXTRACTION_TEMPLATES = {"seismic_extraction", "log_extraction"}
+_ATTRIBUTE_TEMPLATES = {"amplitude_analysis", "spatial_analysis", "coherence_check", "snr_computation",
+                        "well_seismic_tie", "formation_pick"}
+_INTERPRETATION_TEMPLATES = {"interpretation", "validation", "remediation", "confidence_score"}
+
+
+def _get_survey_id(tool_input: dict, tool_result: Any) -> Optional[str]:
+    """Extract survey_id from tool input or result."""
+    if isinstance(tool_input, dict):
+        sid = tool_input.get("survey_id")
+        if sid:
+            return str(sid)
+    if isinstance(tool_result, dict):
+        sid = tool_result.get("survey_id")
+        if sid:
+            return str(sid)
+    return None
+
+
+class ChatInterceptor:
+    """Intercepts tool calls and builds VERITY session DAGs."""
+
+    def __init__(
+        self,
+        config: Optional[ThresholdConfig] = None,
+        store: Optional[PersistenceStore] = None,
+        sync_adapter: Optional[SyncAdapter] = None,
+    ):
+        self._config = config or ThresholdConfig()
+        self._store = store
+        self._sync_adapter = sync_adapter
+        self._dags: Dict[str, ActivityDAG] = {}
+        self._tool_calls: Dict[str, List[str]] = defaultdict(list)  # session → tool names
+        self._well_refs: Dict[str, List[str]] = defaultdict(list)  # session → well refs
+        # DAG edge tracking: session → {survey_id → metadata_node_id}
+        self._metadata_nodes: Dict[str, Dict[str, str]] = defaultdict(dict)
+        # session → {survey_id → [extraction_node_ids]}
+        self._extraction_nodes: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: defaultdict(list))
+        # session → last extraction node_id (for attribute tools that don't specify survey)
+        self._last_extraction_id: Dict[str, str] = {}
+        # session → all evidence node ids (extractions + attributes with real mass)
+        self._evidence_nodes: Dict[str, List[str]] = defaultdict(list)
+
+    def on_tool_call(
+        self,
+        tool_name: str,
+        tool_input: dict,
+        tool_result: Any,
+        session_id: str,
+    ) -> ActivityInstance:
+        """Create ActivityInstance from a tool call and add to session DAG."""
+        # Resolve template
+        template_id = _TOOL_TEMPLATE_MAP.get(tool_name, "metadata_query")
+        template = get_template(template_id)
+
+        # Extract stats and compute mass
+        stats = _extract_stats(tool_result)
+        mass = _compute_mass(template_id, stats, self._config)
+        diagnostics = _compute_mass_diagnostics(template_id, stats, self._config)
+
+        # Determine parent IDs based on data dependencies
+        survey_id = _get_survey_id(tool_input, tool_result)
+        parent_ids = self._resolve_parents(
+            session_id, template_id, survey_id, mass,
+        )
+
+        # Build ActivityInstance
+        node_id = str(uuid.uuid4())
+
+        ai = ActivityInstance(
+            id=node_id,
+            template_id=template_id,
+            name=f"{template.name} ({tool_name})",
+            compute_tier=template.compute_tier,
+            parent_ids=parent_ids,
+            input_refs=[],
+            output_refs=[],
+            parameters={
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+                "_diagnostics": diagnostics,
+                "_extracted_stats": {k: v for k, v in stats.items()
+                                     if k in ("dynamic_range_db", "null_trace_ratio", "snr_db",
+                                              "coherence_drop", "trace_count", "contrast_ratio",
+                                              "amplitude_range", "null_traces",
+                                              "null_ratio", "value_range", "sampling_interval",
+                                              "correlation_coefficient", "time_shift_ms",
+                                              "num_confirming_curves", "pick_method")},
+            },
+            validation=_EMPTY_VALIDATION,
+            mass=mass,
+            timestamp_start=datetime.now(UTC),
+            session_id=session_id,
+            evidence_group=template.evidence_group,
+            status="completed",
+        )
+
+        # Add to DAG
+        dag = self._ensure_dag(session_id)
+        dag.add_node(ai)
+        for pid in parent_ids:
+            dag.add_edge(pid, node_id)
+
+        # Track node for future edge resolution
+        self._track_node(session_id, node_id, template_id, survey_id, mass)
+
+        # Persist to store (write-through)
+        if self._store is not None:
+            self._store.save_node(ai)
+            for pid in parent_ids:
+                self._store.save_edge(pid, node_id, session_id)
+
+        # Sync to external platform (fire-and-forget to avoid blocking chat loop)
+        if self._sync_adapter is not None:
+            self._fire_and_forget_sync(ai)
+
+        # Track tool calls and well refs
+        self._tool_calls[session_id].append(tool_name)
+        if tool_name in _WELL_TOOLS:
+            well_id = tool_input.get("well_id", tool_name)
+            self._well_refs[session_id].append(well_id)
+
+        return ai
+
+    def get_dag(self, session_id: str) -> ActivityDAG:
+        """Return the current DAG for a session (creates empty if missing)."""
+        return self._ensure_dag(session_id)
+
+    def get_evidence_node_ids(self, session_id: str) -> List[str]:
+        """Return IDs of all evidence nodes (extractions + attributes with mass) in a session."""
+        return list(self._evidence_nodes.get(session_id, []))
+
+    def reset_session(self, session_id: str) -> None:
+        """Clear all state for a session, starting a fresh DAG."""
+        self._dags.pop(session_id, None)
+        self._tool_calls.pop(session_id, None)
+        self._well_refs.pop(session_id, None)
+        self._metadata_nodes.pop(session_id, None)
+        self._extraction_nodes.pop(session_id, None)
+        self._last_extraction_id.pop(session_id, None)
+        self._evidence_nodes.pop(session_id, None)
+
+        # Reset OSDU ID mapping on the sync adapter
+        if self._sync_adapter is not None and hasattr(self._sync_adapter, '_verity_to_osdu_ids'):
+            self._sync_adapter._verity_to_osdu_ids.clear()
+
+    def get_session_context(self, session_id: str) -> dict:
+        """Return context dict for rule engine evaluation."""
+        return {
+            "tool_calls_made": list(self._tool_calls.get(session_id, [])),
+            "well_data_refs": list(self._well_refs.get(session_id, [])),
+            "source_count": len(self._tool_calls.get(session_id, [])),
+            "units_present": None,
+            "crs_specified": False,
+            "polarity_specified": False,
+        }
+
+    # -------------------------------------------------------------------
+    # Data-dependency edge resolution
+    # -------------------------------------------------------------------
+
+    def _resolve_parents(
+        self,
+        session_id: str,
+        template_id: str,
+        survey_id: Optional[str],
+        mass: MassFunction,
+    ) -> List[str]:
+        """Determine parent node IDs based on data dependencies.
+
+        Rules:
+        - Metadata queries: root nodes (no parents), unless a prior metadata
+          node exists for the same survey (chain metadata lookups).
+        - Extractions: child of the metadata node for the same survey.
+          Multiple extractions from the same survey are siblings, not a chain.
+        - Attribute computations: child of the most recent extraction for
+          the same survey (or last extraction if no survey context).
+        - Interpretation/validation/confidence: child of ALL evidence nodes
+          (extractions + attributes with real mass) — multi-parent merge.
+        """
+        if template_id in _METADATA_TEMPLATES:
+            # Chain metadata for the same survey, otherwise root
+            if survey_id and survey_id in self._metadata_nodes.get(session_id, {}):
+                return [self._metadata_nodes[session_id][survey_id]]
+            return []
+
+        if template_id in _EXTRACTION_TEMPLATES:
+            # Child of the metadata node for this survey
+            if survey_id and survey_id in self._metadata_nodes.get(session_id, {}):
+                return [self._metadata_nodes[session_id][survey_id]]
+            # Fallback: child of any metadata node in the session
+            meta_nodes = self._metadata_nodes.get(session_id, {})
+            if meta_nodes:
+                # Use the most recently added metadata node
+                return [list(meta_nodes.values())[-1]]
+            return []
+
+        if template_id in _ATTRIBUTE_TEMPLATES:
+            # Child of the most recent extraction for this survey
+            if survey_id and survey_id in self._extraction_nodes.get(session_id, {}):
+                ext_ids = self._extraction_nodes[session_id][survey_id]
+                if ext_ids:
+                    return [ext_ids[-1]]
+            # Fallback: last extraction in the session
+            last_ext = self._last_extraction_id.get(session_id)
+            if last_ext:
+                return [last_ext]
+            return []
+
+        if template_id in _INTERPRETATION_TEMPLATES:
+            # Multi-parent: all evidence nodes (extractions + attributes with mass)
+            evidence = self._evidence_nodes.get(session_id, [])
+            if evidence:
+                return list(evidence)
+            return []
+
+        # Unknown template: no parents (root)
+        return []
+
+    def _track_node(
+        self,
+        session_id: str,
+        node_id: str,
+        template_id: str,
+        survey_id: Optional[str],
+        mass: MassFunction,
+    ) -> None:
+        """Track a node for future edge resolution."""
+        has_evidence = mass.m_h > 0.0  # contributed real evidence
+
+        if template_id in _METADATA_TEMPLATES:
+            key = survey_id or "_default"
+            self._metadata_nodes[session_id][key] = node_id
+
+        elif template_id in _EXTRACTION_TEMPLATES:
+            key = survey_id or "_default"
+            self._extraction_nodes[session_id][key].append(node_id)
+            self._last_extraction_id[session_id] = node_id
+            if has_evidence:
+                self._evidence_nodes[session_id].append(node_id)
+
+        elif template_id in _ATTRIBUTE_TEMPLATES:
+            if has_evidence:
+                self._evidence_nodes[session_id].append(node_id)
+
+        # Interpretation/validation/confidence nodes are leaves — not tracked as parents
+
+    # -------------------------------------------------------------------
+
+    def _fire_and_forget_sync(self, activity: ActivityInstance) -> None:
+        """Sync to external platform without blocking the chat loop.
+
+        If a running event loop exists (FastAPI), schedules the async sync
+        as a task on that loop. Otherwise falls back to a background thread.
+        Errors are logged, never raised.
+        """
+        import asyncio
+        import logging
+
+        _logger = logging.getLogger("chat-interceptor")
+
+        # Try to schedule on the existing event loop (preferred — avoids
+        # httpx AsyncClient thread-safety issues)
+        try:
+            loop = asyncio.get_running_loop()
+            if loop.is_running() and hasattr(self._sync_adapter, '_async_sync_node'):
+                async def _async_do_sync():
+                    try:
+                        await self._sync_adapter._async_sync_node(activity)
+                    except Exception as e:
+                        _logger.warning(
+                            f"OSDU sync failed for {activity.id} (non-blocking): {e}"
+                        )
+                loop.create_task(_async_do_sync())
+                return
+        except RuntimeError:
+            pass
+
+        # Fallback: background thread (no running event loop)
+        import threading
+
+        def _do_sync():
+            try:
+                self._sync_adapter.sync_node(activity)
+            except Exception as e:
+                _logger.warning(
+                    f"OSDU sync failed for {activity.id} (non-blocking): {e}"
+                )
+
+        threading.Thread(target=_do_sync, daemon=True).start()
+
+    def _ensure_dag(self, session_id: str) -> ActivityDAG:
+        if session_id not in self._dags:
+            self._dags[session_id] = ActivityDAG()
+        return self._dags[session_id]

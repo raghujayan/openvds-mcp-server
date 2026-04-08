@@ -44,6 +44,11 @@ except ImportError:
 logger = logging.getLogger("vds-client")
 
 
+class VDSExtractionError(Exception):
+    """Raised when a VDS data extraction request fails."""
+    pass
+
+
 class VDSClient:
     """Client for interacting with OpenVDS datasets"""
     
@@ -203,17 +208,81 @@ class VDSClient:
 
         return int(null_mask.sum())
 
+    def _compute_extraction_stats(
+        self,
+        buffer: np.ndarray,
+        no_value: Optional[float] = None,
+        trace_axis: int = 1,
+    ) -> dict:
+        """
+        Compute data quality statistics from an extracted 2D buffer.
+
+        All values are computed directly from the buffer — no estimation.
+
+        Args:
+            buffer: 2D array (traces x samples or inlines x crosslines)
+            no_value: No-value sentinel from VDS layout
+            trace_axis: Axis along which traces run (1 for inline/crossline, 0 for timeslice)
+
+        Returns:
+            Dict with amplitude_range, mean_amplitude, std_amplitude,
+            null_traces, null_trace_ratio, dynamic_range_db
+        """
+        # Mask out NaN and no-value sentinels for clean statistics
+        mask = np.isnan(buffer)
+        if no_value is not None and not np.isnan(no_value):
+            mask = mask | np.isclose(buffer, no_value, rtol=1e-5)
+        clean = buffer[~mask]
+
+        null_traces = self._count_null_traces(buffer, no_value, axis=trace_axis)
+        total_traces = buffer.shape[0] if trace_axis == 1 else buffer.shape[1]
+        null_trace_ratio = float(null_traces) / float(total_traces) if total_traces > 0 else 0.0
+
+        stats = {
+            "null_traces": null_traces,
+            "null_trace_ratio": round(null_trace_ratio, 6),
+        }
+
+        if len(clean) > 0:
+            stats["amplitude_range"] = [float(clean.min()), float(clean.max())]
+            stats["mean_amplitude"] = float(clean.mean())
+            stats["std_amplitude"] = float(clean.std())
+
+            # Dynamic range: 20 * log10(peak_abs / rms) from clean samples.
+            rms = float(np.sqrt(np.mean(clean ** 2)))
+            peak_abs = float(np.abs(clean).max())
+            if rms > 0 and peak_abs > 0:
+                stats["dynamic_range_db"] = round(
+                    float(20 * np.log10(peak_abs / rms)), 2
+                )
+        else:
+            stats["amplitude_range"] = None
+            stats["mean_amplitude"] = None
+            stats["std_amplitude"] = None
+
+        return stats
+
     async def _safe_wait_for_completion(self, request):
         """
         Safely wait for OpenVDS request completion without blocking event loop.
 
         OpenVDS waitForCompletion() is a blocking call. We run it in a thread pool
-        to avoid blocking the async event loop.
+        to avoid blocking the async event loop. Raises on failure.
 
         Args:
             request: OpenVDS request object
+
+        Raises:
+            VDSExtractionError: If the VDS request fails
         """
-        await asyncio.to_thread(request.waitForCompletion)
+        success = await asyncio.to_thread(request.waitForCompletion)
+        if not success:
+            error_msg = "Unknown VDS error"
+            try:
+                error_msg = request.getErrorMessage()
+            except Exception:
+                pass
+            raise VDSExtractionError(f"VDS extraction failed: {error_msg}")
 
     def _translate_path(self, es_path: str) -> str:
         """
@@ -1239,12 +1308,7 @@ class VDSClient:
                     "crosslines": num_crosslines,
                     "samples": num_samples
                 },
-                "data_summary": {
-                    "amplitude_range": [float(buffer.min()), float(buffer.max())],
-                    "mean_amplitude": float(buffer.mean()),
-                    "std_amplitude": float(buffer.std()),
-                    "null_traces": self._count_null_traces(buffer, no_value, axis=1)
-                },
+                "data_summary": self._compute_extraction_stats(buffer, no_value, trace_axis=1),
                 "note": "Real data extracted from VDS file"
             }
 
@@ -1427,12 +1491,7 @@ class VDSClient:
                     "inlines": num_inlines,
                     "samples": num_samples
                 },
-                "data_summary": {
-                    "amplitude_range": [float(buffer.min()), float(buffer.max())],
-                    "mean_amplitude": float(buffer.mean()),
-                    "std_amplitude": float(buffer.std()),
-                    "null_traces": self._count_null_traces(buffer, no_value, axis=1)
-                },
+                "data_summary": self._compute_extraction_stats(buffer, no_value, trace_axis=1),
                 "note": "Real data extracted from VDS file"
             }
 
@@ -2056,12 +2115,7 @@ class VDSClient:
                     "inlines": num_inlines,
                     "crosslines": num_crosslines
                 },
-                "data_summary": {
-                    "amplitude_range": [float(buffer.min()), float(buffer.max())],
-                    "mean_amplitude": float(buffer.mean()),
-                    "std_amplitude": float(buffer.std()),
-                    "null_pixels": self._count_null_traces(buffer, no_value, axis=0)  # For 2D timeslice
-                },
+                "data_summary": self._compute_extraction_stats(buffer, no_value, trace_axis=0),
                 "note": "Real data extracted from VDS file"
             }
 
@@ -2253,7 +2307,9 @@ class VDSClient:
             # More aggressive compression for timeslices (they tend to be larger)
             img_bytes = visualizer.compress_image(img_bytes, max_size_kb=600)
 
-            # Calculate statistics
+            # Calculate statistics from actual buffer
+            no_value = self._get_no_value_sentinel(layout, channel=0)
+
             return {
                 "survey_id": survey_id,
                 "extraction_type": "timeslice",
@@ -2265,11 +2321,7 @@ class VDSClient:
                     "inlines": num_inlines,
                     "crosslines": num_crosslines
                 },
-                "statistics": {
-                    "amplitude_range": [float(buffer.min()), float(buffer.max())],
-                    "mean_amplitude": float(buffer.mean()),
-                    "std_amplitude": float(buffer.std())
-                },
+                "statistics": self._compute_extraction_stats(buffer, no_value, trace_axis=0),
                 "image_data": img_bytes,
                 "image_format": "PNG",
                 "image_size_kb": len(img_bytes) / 1024,
