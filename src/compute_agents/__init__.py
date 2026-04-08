@@ -16,13 +16,23 @@ proper handling of VDS null values (sentinel values) and data quality.
 """
 
 from .base import BaseComputeAgent
+from .coherence_agent import CoherenceComputeAgent
+from .formation_top_agent import FormationTopAgent
 from .global_sampler import GlobalSamplerAgent
+from .lateral_continuity_agent import LateralContinuityAgent
 from .outlier_detector import OutlierDetectorAgent
+from .snr_agent import SNRComputeAgent
+from .well_tie_agent import WellTieAgent
 from .window_extractor import WindowExtractorAgent
 
 __all__ = [
     'BaseComputeAgent',
+    'CoherenceComputeAgent',
+    'FormationTopAgent',
     'GlobalSamplerAgent',
+    'LateralContinuityAgent',
     'OutlierDetectorAgent',
+    'SNRComputeAgent',
+    'WellTieAgent',
     'WindowExtractorAgent',
 ]

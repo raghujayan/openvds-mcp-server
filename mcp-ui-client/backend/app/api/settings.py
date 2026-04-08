@@ -101,7 +101,8 @@ async def get_settings() -> Dict[str, Any]:
                 "sdms_base_path": settings.osdu.sdms_base_path,
                 "active_profile": settings.osdu.active_profile,
                 "profiles": osdu_profiles,
-            }
+            },
+            "thresholds": store.get_thresholds(),
         }
     except Exception as e:
         logger.error(f"Error getting settings: {e}")
@@ -158,6 +159,61 @@ async def update_settings(request: UpdateSettingsRequest) -> Dict[str, Any]:
 # =============================================================================
 # DataHub Endpoints
 # =============================================================================
+
+# =============================================================================
+# Threshold Endpoints
+# =============================================================================
+
+@router.get("/thresholds")
+async def get_thresholds() -> Dict[str, Any]:
+    """
+    Get current VERITY thresholds alongside SDD defaults.
+
+    Returns both the active thresholds and the SDD defaults so the UI
+    can show which values have been customized.
+    """
+    try:
+        store = get_settings_store()
+        return {
+            "thresholds": store.get_thresholds(),
+            "defaults": store.get_default_thresholds(),
+        }
+    except Exception as e:
+        logger.error(f"Error getting thresholds: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/thresholds")
+async def update_thresholds(request: Request) -> Dict[str, Any]:
+    """
+    Partial-update VERITY thresholds.
+
+    Accepts a dict of category → {field: value} overrides. Only the provided
+    fields are changed; everything else retains its current value.
+    """
+    try:
+        body = await request.json()
+        store = get_settings_store()
+        store.set_thresholds(body)
+        logger.info(f"Thresholds updated: {list(body.keys())}")
+        return {"success": True, "updated": list(body.keys())}
+    except Exception as e:
+        logger.error(f"Error updating thresholds: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/thresholds/reset")
+async def reset_thresholds() -> Dict[str, Any]:
+    """Reset all VERITY thresholds to SDD defaults."""
+    try:
+        store = get_settings_store()
+        store.reset_thresholds()
+        logger.info("Thresholds reset to SDD defaults")
+        return {"success": True, "message": "Thresholds reset to SDD defaults"}
+    except Exception as e:
+        logger.error(f"Error resetting thresholds: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/datahub/providers")
 async def list_datahub_providers() -> Dict[str, Any]:

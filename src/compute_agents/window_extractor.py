@@ -265,12 +265,21 @@ class WindowExtractorAgent(BaseComputeAgent):
             'total_voxels': int(num_inlines * num_crosslines * num_samp)
         }
 
+        # Compute contrast_ratio for VERITY amplitude_analysis_mass integration.
+        # contrast_ratio = abs(z_score) = |window_mean - bg_mean| / bg_std (sigma units).
+        contrast_ratio = None
+        if comparison is not None:
+            z = comparison.get('z_score')
+            if z is not None:
+                contrast_ratio = abs(z)
+
         execution_time_ms = (time.time() - start_time) * 1000
 
         result = {
             'window_stats': window_stats,
             'background_stats': background_stats,
             'comparison': comparison,
+            'contrast_ratio': contrast_ratio,
             'window_definition': window_definition,
             'data_quality': {
                 'window': {

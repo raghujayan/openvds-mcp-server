@@ -65,6 +65,83 @@ from ..models.chat import (
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
+def _summarize_large_result(result_text: str, tool_name: str) -> str:
+    """Summarize a large tool result for Claude's context window.
+
+    Preserves all fields needed for accurate interpretation:
+    - Summary statistics (min, max, mean, null ratio per curve)
+    - Depth/time ranges
+    - Formation tops and checkshot pairs
+    - First/last few data rows as samples
+
+    Does NOT blindly truncate — extracts a structured summary.
+    Full data remains in all_tool_outputs for the frontend.
+    """
+    try:
+        data = json.loads(result_text)
+    except (json.JSONDecodeError, ValueError):
+        # Not JSON — fall back to head/tail truncation with context
+        if len(result_text) > 30000:
+            return result_text[:15000] + "\n\n[... middle omitted ...]\n\n" + result_text[-10000:]
+        return result_text
+
+    if not isinstance(data, dict):
+        return result_text
+
+    # Well log data: summarize curves instead of sending all rows
+    if "curves" in data and isinstance(data["curves"], dict):
+        curves = data["curves"]
+        summary_curves = {}
+
+        for curve_name, values in curves.items():
+            if not isinstance(values, list):
+                summary_curves[curve_name] = values
+                continue
+
+            numeric = [v for v in values if isinstance(v, (int, float)) and v is not None]
+            summary_curves[curve_name] = {
+                "sample_count": len(values),
+                "null_count": len(values) - len(numeric),
+                "null_ratio": round((len(values) - len(numeric)) / max(len(values), 1), 4),
+                "first_5": values[:5],
+                "last_5": values[-5:],
+            }
+            if numeric:
+                summary_curves[curve_name].update({
+                    "min": round(min(numeric), 4),
+                    "max": round(max(numeric), 4),
+                    "mean": round(sum(numeric) / len(numeric), 4),
+                })
+
+        data["curves"] = summary_curves
+        data["_note"] = "Curve data summarized (statistics + first/last 5 values). Full data available in tool output."
+
+    # Trace data: summarize arrays
+    for key in ("trace", "seismic_trace", "synthetic_trace", "twt", "amplitudes"):
+        if key in data and isinstance(data[key], list) and len(data[key]) > 20:
+            arr = data[key]
+            numeric = [v for v in arr if isinstance(v, (int, float)) and v is not None]
+            data[key] = {
+                "sample_count": len(arr),
+                "first_5": arr[:5],
+                "last_5": arr[-5:],
+            }
+            if numeric:
+                data[key].update({
+                    "min": round(min(numeric), 4),
+                    "max": round(max(numeric), 4),
+                    "mean": round(sum(numeric) / len(numeric), 4),
+                })
+
+    result = json.dumps(data, indent=2)
+
+    # Final safety check
+    if len(result) > 30000:
+        return result[:15000] + "\n\n[... middle omitted ...]\n\n" + result[-10000:]
+
+    return result
+
+
 @router.get("/data-source-mode")
 async def get_mode():
     """Get current data source mode."""
@@ -500,11 +577,12 @@ OSDU TIPS:
                     current_content_type: Optional[str] = None  # Track for thinking events
 
                     # Stream Claude's response
-                    async for event in claude.chat_stream(
+                    try:
+                     async for event in claude.chat_stream(
                         messages=conversation_messages,
                         tools=tools,
                         system=system_prompt
-                    ):
+                     ):
                         # Check if this is the final message with tool calls
                         if event.get("type") == "message_stop":
                             message_data = event.get("message", {})
@@ -534,7 +612,8 @@ OSDU TIPS:
                                     validation_result = validation_wrapper.validate_response(
                                         response_text=response_text,
                                         tool_outputs=all_tool_outputs,
-                                        context=user_query
+                                        context=user_query,
+                                        session_id=request.conversation_id or "default",
                                     )
 
                                     if validation_result.get("validated"):
@@ -668,6 +747,13 @@ OSDU TIPS:
                                     # Store raw tool output for validation
                                     all_tool_outputs[tool_name] = result
 
+                                    # VERITY: intercept tool call for DAG building
+                                    try:
+                                        validation_wrapper = get_validation_wrapper()
+                                        validation_wrapper.on_tool_call(tool_name, tool_input, result, request.conversation_id or "default")
+                                    except Exception as ve:
+                                        logger.debug(f"VERITY tool interception skipped: {ve}")
+
                                     # Handle different result types
                                     # Check if result is a list of MCP content blocks (ImageContent, TextContent)
                                     if isinstance(result, list) and len(result) > 0:
@@ -742,6 +828,14 @@ OSDU TIPS:
                                     else:
                                         logger.info(f"Sending text result to Claude: {result_content[:100]}...")
 
+                                    # Summarize large text results to avoid exceeding Claude's 200K token context.
+                                    # Full data is preserved in all_tool_outputs for the frontend.
+                                    # The summary retains all fields needed for accurate interpretation.
+                                    MAX_RESULT_CHARS = 30000
+                                    if isinstance(result_content, str) and len(result_content) > MAX_RESULT_CHARS:
+                                        result_content = _summarize_large_result(result_content, tool_name)
+                                        logger.info(f"Summarized large {tool_name} result for Claude context")
+
                                     tool_results.append({
                                         "type": "tool_result",
                                         "tool_use_id": tool_id,
@@ -805,6 +899,14 @@ OSDU TIPS:
                             }
 
                             # Continue loop to get Claude's response with tool results
+
+                    except Exception as stream_err:
+                        logger.error(f"Streaming error (iteration {iteration}): {stream_err}", exc_info=True)
+                        yield {
+                            "event": "error",
+                            "data": json.dumps({"error": f"Streaming error: {stream_err}"})
+                        }
+                        return
 
                 # Max iterations reached
                 yield {
@@ -882,3 +984,59 @@ async def chat_health():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{conversation_id}/lineage")
+async def get_lineage(conversation_id: str):
+    """Get VERITY lineage DAG for a conversation session.
+
+    Returns nodes (summary dicts), edges, and combined belief summary.
+    """
+    try:
+        wrapper = get_validation_wrapper()
+        data = wrapper.get_lineage_data(conversation_id)
+        if data is None:
+            return {
+                "session_id": conversation_id,
+                "nodes": [],
+                "edges": [],
+                "summary": {"node_count": 0},
+            }
+        return data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lineage query failed: {e}")
+
+
+@router.delete("/{conversation_id}/lineage")
+async def reset_lineage(conversation_id: str):
+    """Reset the VERITY DAG for a conversation session.
+
+    Clears all ActivityInstances and starts fresh.
+    """
+    try:
+        wrapper = get_validation_wrapper()
+        wrapper.reset_session(conversation_id)
+        return {"status": "ok", "session_id": conversation_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lineage reset failed: {e}")
+
+
+@router.get("/{conversation_id}/osdu-activities")
+async def get_osdu_activities(conversation_id: str):
+    """Get OSDU Activity sync data for a conversation session.
+
+    Returns OSDU record IDs, sync status, and deep links for each activity.
+    Used by the OSDU tab in the LineagePanel.
+    """
+    try:
+        wrapper = get_validation_wrapper()
+        data = wrapper.get_osdu_activity_data(conversation_id)
+        if data is None:
+            return {
+                "sync_enabled": False,
+                "osdu_base_url": "",
+                "nodes": [],
+            }
+        return data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"OSDU activities query failed: {e}")

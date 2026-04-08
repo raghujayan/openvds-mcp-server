@@ -28,6 +28,7 @@ from .api import settings
 from .api import osdu_tools, osdu_settings
 from .api import traces
 from .api import wells
+from .api import mcp_proxy
 from .settings_store import get_settings_store
 
 # Configure logging
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
         if profile and profile.has_credentials:
             from .api.osdu_settings import initialize_osdu_from_profile
             initialize_osdu_from_profile(profile)
+            # Note: initialize_osdu_from_profile already creates ActivityManager singleton
 
             # Configure cloud VDS access on the MCP server
             try:
@@ -124,6 +126,7 @@ app.include_router(osdu_tools.router)
 app.include_router(osdu_settings.router)
 app.include_router(traces.router)
 app.include_router(wells.router)
+app.include_router(mcp_proxy.router)
 
 
 # ============================================================================

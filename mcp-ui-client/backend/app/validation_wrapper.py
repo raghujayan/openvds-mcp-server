@@ -1,8 +1,8 @@
 """
 Validation Wrapper for VDS Explorer Backend
 
-Integrates Seismic Cop validation into the conversational UI.
-Applies automatic validation to all Claude responses containing VDS/seismic data.
+Integrates VERITY validation into the conversational UI, replacing SeismicCop.
+Falls back to SeismicCop if VERITY imports fail.
 """
 
 import sys
@@ -11,113 +11,185 @@ import asyncio
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
-# Add src/ directory to Python path to import validation modules
+logger = logging.getLogger("validation-wrapper")
+
+# --- Import VERITY integration layer ---
+# Add project root to path for verity imports
+_project_root = Path(__file__).parent.parent.parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+try:
+    from verity.integration.chat_interceptor import ChatInterceptor
+    from verity.integration.validation_pipeline import ValidationPipeline, VerityResult
+    from verity.integration.remediation import RemediationLoop
+    from verity.persistence.sqlite_store import SQLiteStore
+    from verity.persistence.store import SessionSummary
+    from verity.core.ui_mapping import (
+        conflict_badge,
+        disbelief_indicator,
+        compute_recommendations,
+        validation_display,
+        remediation_indicator,
+        template_plain_name,
+        template_category,
+    )
+    VERITY_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"VERITY validation not available: {e}")
+    VERITY_AVAILABLE = False
+
+# --- Fallback: SeismicCop ---
 src_path = Path(__file__).parent.parent.parent.parent / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
 try:
     from seismic_cop import SeismicCop, SeismicCopReport, format_validation_report
-    VALIDATION_AVAILABLE = True
+    SEISMIC_COP_AVAILABLE = True
 except ImportError as e:
-    logging.warning(f"Seismic Cop validation not available: {e}")
-    VALIDATION_AVAILABLE = False
-    # Define placeholder types when imports fail
+    logger.warning(f"Seismic Cop validation not available: {e}")
+    SEISMIC_COP_AVAILABLE = False
     SeismicCopReport = Any  # type: ignore
 
-logger = logging.getLogger("validation-wrapper")
+VALIDATION_AVAILABLE = VERITY_AVAILABLE or SEISMIC_COP_AVAILABLE
 
 
 class ValidationWrapper:
-    """Wrapper for applying Seismic Cop validation to Claude responses"""
+    """Wrapper for applying VERITY validation to Claude responses.
+
+    Falls back to SeismicCop if VERITY is not available.
+    """
 
     def __init__(self):
-        self.cop = SeismicCop() if VALIDATION_AVAILABLE else None
-        logger.info(f"ValidationWrapper initialized (validation available: {VALIDATION_AVAILABLE})")
+        self._verity_interceptor: Optional[ChatInterceptor] = None
+        self._verity_pipeline: Optional[ValidationPipeline] = None
+        self._verity_remediation: Optional[RemediationLoop] = None
+        self._verity_store: Optional[Any] = None
+        self._cop = None
+
+        if VERITY_AVAILABLE:
+            # Initialize SQLite persistence
+            try:
+                verity_db_dir = Path.home() / ".verity"
+                verity_db_dir.mkdir(parents=True, exist_ok=True)
+                self._verity_store = SQLiteStore(str(verity_db_dir / "sessions.db"))
+                logger.info(f"VERITY SQLite store initialized: {verity_db_dir / 'sessions.db'}")
+            except Exception as e:
+                logger.warning(f"VERITY SQLite store failed, using in-memory: {e}")
+                self._verity_store = None
+
+            # Wire OSDU Activity Sync if ActivityManager is available and sync is enabled
+            sync_adapter = None
+            try:
+                from .settings_store import get_settings_store
+                sync_enabled = get_settings_store().get_activity_sync_enabled()
+                if sync_enabled:
+                    from .osdu_activity import get_activity_manager
+                    manager = get_activity_manager()
+                    if manager is not None:
+                        from .osdu_activity_sync import OSDUActivitySync
+                        sync_adapter = OSDUActivitySync(activity_manager=manager)
+                        logger.info("OSDU Activity Sync adapter initialized")
+                    else:
+                        logger.info("OSDU Activity Sync skipped: no ActivityManager")
+                else:
+                    logger.info("OSDU Activity Sync disabled by setting")
+            except Exception as e:
+                logger.warning(f"OSDU Activity Sync init failed (non-fatal): {e}")
+
+            self._verity_interceptor = ChatInterceptor(store=self._verity_store, sync_adapter=sync_adapter)
+
+            # Load operator-configured thresholds from settings store
+            threshold_config = None
+            try:
+                from .settings_store import get_settings_store
+                threshold_config = get_settings_store().get_threshold_config()
+                logger.info("Loaded VERITY thresholds from settings store")
+            except Exception as e:
+                logger.warning(f"Could not load thresholds from settings: {e}, using SDD defaults")
+
+            self._verity_pipeline = ValidationPipeline(config=threshold_config)
+            self._verity_remediation = RemediationLoop()
+            logger.info("ValidationWrapper initialized with VERITY engine")
+        elif SEISMIC_COP_AVAILABLE:
+            self._cop = SeismicCop()
+            logger.info("ValidationWrapper initialized with SeismicCop fallback")
+        else:
+            logger.warning("No validation system available")
+
+    @property
+    def cop(self):
+        """Backward-compatible property for SeismicCop availability checks."""
+        if VERITY_AVAILABLE:
+            return self._verity_pipeline  # truthy when VERITY is active
+        return self._cop
+
+    def reset_session(self, session_id: str) -> None:
+        """Reset the VERITY DAG for a session, starting fresh."""
+        if self._verity_interceptor is not None:
+            self._verity_interceptor.reset_session(session_id)
+            logger.info(f"VERITY session '{session_id}' reset")
+
+    def on_tool_call(
+        self,
+        tool_name: str,
+        tool_input: dict,
+        tool_result: Any,
+        session_id: str = "default",
+    ) -> None:
+        """Intercept a tool call for VERITY DAG building.
+
+        Called from chat.py after each tool result is stored.
+        No-op if VERITY is not available.
+        """
+        if self._verity_interceptor is not None:
+            try:
+                self._verity_interceptor.on_tool_call(
+                    tool_name, tool_input, tool_result, session_id,
+                )
+            except Exception as e:
+                logger.error(f"VERITY tool interception error: {e}", exc_info=True)
 
     def should_validate(self, response_text: str, tool_outputs: Dict[str, Any]) -> bool:
-        """
-        Determine if a response should be validated
-
-        Validation is applied if:
-        1. Validation system is available
-        2. Response contains VDS metadata or tool outputs exist
-        3. Response is not empty
-        """
-        if not VALIDATION_AVAILABLE or not self.cop:
+        if not VALIDATION_AVAILABLE:
             return False
-
         if not response_text or not response_text.strip():
             return False
 
-        # Check if tool outputs contain _seismic_cop_validation metadata
+        if VERITY_AVAILABLE:
+            # VERITY validates all responses that mention seismic/geological concepts
+            # or that had any tool calls in the session
+            seismic_keywords = [
+                "survey", "inline", "crossline", "amplitude", "seismic",
+                "crs", "epsg", "vds", "statistics", "fault", "formation",
+                "reflector", "anomaly", "SNR", "well", "log",
+            ]
+            mentions_seismic = any(kw.lower() in response_text.lower() for kw in seismic_keywords)
+            return mentions_seismic or bool(tool_outputs)
+
+        # SeismicCop fallback
         has_validation_metadata = any(
             isinstance(output, dict) and "_seismic_cop_validation" in output
             for output in tool_outputs.values()
         )
-
-        # Validate if we have metadata OR if response mentions seismic concepts
         seismic_keywords = [
             "survey", "inline", "crossline", "amplitude", "seismic",
             "crs", "epsg", "vds", "statistics", "min", "max", "mean"
         ]
         mentions_seismic = any(kw in response_text.lower() for kw in seismic_keywords)
-
         return has_validation_metadata or (tool_outputs and mentions_seismic)
-
-    def extract_validation_metadata(self, tool_outputs: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Extract validation metadata from tool outputs
-
-        Returns consolidated metadata from all tools called
-        """
-        metadata = {
-            "vds_crs_metadata": None,
-            "survey_metadata": None,
-            "survey_bounds": None,
-            "all_metadata": []
-        }
-
-        for tool_name, output in tool_outputs.items():
-            if not isinstance(output, dict):
-                continue
-
-            if "_seismic_cop_validation" in output:
-                val_meta = output["_seismic_cop_validation"]
-                metadata["all_metadata"].append(val_meta)
-
-                # Use first non-None values
-                if not metadata["vds_crs_metadata"] and val_meta.get("vds_crs_metadata"):
-                    metadata["vds_crs_metadata"] = val_meta["vds_crs_metadata"]
-
-                if not metadata["survey_metadata"] and val_meta.get("survey_metadata"):
-                    metadata["survey_metadata"] = val_meta["survey_metadata"]
-
-                if not metadata["survey_bounds"] and val_meta.get("survey_bounds"):
-                    metadata["survey_bounds"] = val_meta["survey_bounds"]
-
-        return metadata
 
     def validate_response(
         self,
         response_text: str,
         tool_outputs: Optional[Dict[str, Any]] = None,
-        context: Optional[str] = None
+        context: Optional[str] = None,
+        session_id: str = "default",
     ) -> Dict[str, Any]:
-        """
-        Validate a Claude response using Seismic Cop
+        """Validate a Claude response.
 
-        Args:
-            response_text: Claude's response text
-            tool_outputs: Dictionary of tool outputs
-            context: Original user query
-
-        Returns:
-            Dictionary with:
-                - validated: bool (whether validation was applied)
-                - approved: bool (whether response passed validation)
-                - report: SeismicCopReport or None
-                - validated_text: str (original or with footer)
+        Returns dict with: validated, approved, validated_text, and VERITY-specific fields.
         """
         if not self.should_validate(response_text, tool_outputs or {}):
             return {
@@ -125,32 +197,111 @@ class ValidationWrapper:
                 "approved": True,
                 "report": None,
                 "validated_text": response_text,
-                "reason": "Validation not applicable"
+                "reason": "Validation not applicable",
             }
 
+        # --- VERITY path ---
+        if VERITY_AVAILABLE and self._verity_pipeline and self._verity_interceptor:
+            return self._validate_with_verity(response_text, session_id)
+
+        # --- SeismicCop fallback ---
+        if self._cop is not None:
+            return self._validate_with_seismic_cop(response_text, tool_outputs or {}, context)
+
+        return {
+            "validated": False,
+            "approved": True,
+            "report": None,
+            "validated_text": response_text,
+            "reason": "No validation engine available",
+        }
+
+    def _validate_with_verity(
+        self, response_text: str, session_id: str,
+    ) -> Dict[str, Any]:
+        """Run VERITY validation pipeline."""
         try:
-            # Extract validation metadata from tool outputs
-            metadata = self.extract_validation_metadata(tool_outputs or {})
-
-            logger.info(f"Applying Seismic Cop validation to response ({len(response_text)} chars)")
-            logger.info(f"[DEBUG WRAPPER] tool_outputs keys: {list((tool_outputs or {}).keys())}")
-            logger.info(f"Metadata available: CRS={metadata['vds_crs_metadata'] is not None}, "
-                       f"Survey={metadata['survey_metadata'] is not None}")
-
-            # Apply validation
-            report = self.cop.validate_response(
-                response_text=response_text,
-                tool_outputs=tool_outputs or {},
-                survey_metadata=metadata["survey_metadata"],
-                vds_crs_metadata=metadata["vds_crs_metadata"],
-                context=context
+            result: VerityResult = self._verity_pipeline.validate(
+                response_text, self._verity_interceptor, session_id,
             )
 
-            # Generate validation footer
-            validated_text = self._append_validation_footer(response_text, report)
+            validated_text = response_text + result.footer_text
 
-            logger.info(f"Validation complete: {report.overall_verdict} "
-                       f"({report.passed} passed, {report.failed} failed, {report.warnings} warnings)")
+            logger.info(
+                f"VERITY validation: Bel={result.belief:.1%}, "
+                f"Pl={result.plausibility:.1%}, K={result.conflict_k:.3f}, "
+                f"block={result.should_block}, nodes={result.dag_node_count}"
+            )
+
+            # Persist session summary
+            if self._verity_store is not None:
+                try:
+                    from datetime import datetime, UTC
+                    summary = SessionSummary(
+                        session_id=session_id,
+                        user_query=None,
+                        final_belief=result.belief,
+                        final_plausibility=result.plausibility,
+                        final_conflict_k=result.conflict_k,
+                        node_count=result.dag_node_count,
+                        remediation_count=result.remediation_count,
+                        created_at=datetime.now(UTC),
+                    )
+                    self._verity_store.save_session_summary(summary)
+                except Exception as e:
+                    logger.error(f"VERITY session summary save failed: {e}")
+
+            return {
+                "validated": True,
+                "approved": not result.should_block,
+                "report": result,
+                "validated_text": validated_text,
+                "verdict": "BLOCKED" if result.should_block else "APPROVED",
+                "summary": {
+                    "belief": result.belief,
+                    "plausibility": result.plausibility,
+                    "conflict_k": result.conflict_k,
+                    "ignorance": result.ignorance,
+                    "dag_nodes": result.dag_node_count,
+                    "remediation_count": result.remediation_count,
+                },
+                # VERITY-specific fields
+                "verity": {
+                    "belief": result.belief,
+                    "plausibility": result.plausibility,
+                    "conflict_k": result.conflict_k,
+                    "ignorance": result.ignorance,
+                    "should_block": result.should_block,
+                    "footer_text": result.footer_text,
+                },
+            }
+
+        except Exception as e:
+            logger.error(f"VERITY validation error: {e}", exc_info=True)
+            return {
+                "validated": False,
+                "approved": True,
+                "report": None,
+                "validated_text": response_text,
+                "error": str(e),
+            }
+
+    def _validate_with_seismic_cop(
+        self, response_text: str, tool_outputs: Dict[str, Any], context: Optional[str],
+    ) -> Dict[str, Any]:
+        """Fallback: run SeismicCop validation."""
+        try:
+            metadata = self._extract_seismic_cop_metadata(tool_outputs)
+
+            report = self._cop.validate_response(
+                response_text=response_text,
+                tool_outputs=tool_outputs,
+                survey_metadata=metadata["survey_metadata"],
+                vds_crs_metadata=metadata["vds_crs_metadata"],
+                context=context,
+            )
+
+            validated_text = self._append_seismic_cop_footer(response_text, report)
 
             return {
                 "validated": True,
@@ -162,138 +313,217 @@ class ValidationWrapper:
                     "total_checks": report.total_checks,
                     "passed": report.passed,
                     "failed": report.failed,
-                    "warnings": report.warnings
-                }
+                    "warnings": report.warnings,
+                },
             }
 
         except Exception as e:
-            logger.error(f"Validation error: {e}", exc_info=True)
+            logger.error(f"SeismicCop validation error: {e}", exc_info=True)
             return {
                 "validated": False,
-                "approved": True,  # Don't block on validation errors
+                "approved": True,
                 "report": None,
                 "validated_text": response_text,
-                "error": str(e)
+                "error": str(e),
             }
+
+    def _extract_seismic_cop_metadata(self, tool_outputs: Dict[str, Any]) -> Dict[str, Any]:
+        metadata = {"vds_crs_metadata": None, "survey_metadata": None}
+        for tool_name, output in tool_outputs.items():
+            if not isinstance(output, dict):
+                continue
+            if "_seismic_cop_validation" in output:
+                val_meta = output["_seismic_cop_validation"]
+                if not metadata["vds_crs_metadata"] and val_meta.get("vds_crs_metadata"):
+                    metadata["vds_crs_metadata"] = val_meta["vds_crs_metadata"]
+                if not metadata["survey_metadata"] and val_meta.get("survey_metadata"):
+                    metadata["survey_metadata"] = val_meta["survey_metadata"]
+        return metadata
+
+    def _append_seismic_cop_footer(self, response_text: str, report) -> str:
+        footer = "\n\n---\n\n## Validation Report\n\n"
+        if report.overall_verdict == "APPROVED":
+            footer += f"✅ **APPROVED** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
+        elif report.overall_verdict == "WARNING":
+            footer += f"⚠️ **WARNING** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
+        else:
+            footer += f"❌ **REJECTED** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
+        return response_text + footer
+
+    @staticmethod
+    def _sanitize_floats(obj):
+        """Replace inf/nan floats with None for JSON serialization."""
+        import math
+        if isinstance(obj, float):
+            if math.isinf(obj) or math.isnan(obj):
+                return None
+            return obj
+        if isinstance(obj, dict):
+            return {k: ValidationWrapper._sanitize_floats(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [ValidationWrapper._sanitize_floats(v) for v in obj]
+        return obj
+
+    def get_lineage_data(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Get lineage DAG data for a session, suitable for JSON API response."""
+        if not self._verity_interceptor:
+            return None
+
+        dag = self._verity_interceptor.get_dag(session_id)
+        if dag.node_count == 0:
+            return None
+
+        nodes = []
+        edges = []
+        present_evidence_groups = set()
+        present_templates = set()
+        for node in dag.topological_sort():
+            summary = self._sanitize_floats(node.to_summary_dict())
+            # Include diagnostics for the lineage panel
+            summary["diagnostics"] = self._sanitize_floats(node.parameters.get("_diagnostics"))
+            summary["extracted_stats"] = self._sanitize_floats(node.parameters.get("_extracted_stats"))
+            # Phase 6: plain-language UI mapping fields
+            summary["plain_name"] = template_plain_name(node.template_id)
+            summary["category"] = template_category(node.template_id)
+            summary["compute_tier"] = node.compute_tier
+            nodes.append(summary)
+            present_evidence_groups.add(node.evidence_group)
+            present_templates.add(node.template_id)
+
+        # Build edges from parent_ids
+        for node in dag.topological_sort():
+            for pid in node.parent_ids:
+                try:
+                    dag.get_node(pid)  # verify parent exists in this DAG
+                    edges.append({"parent_id": pid, "child_id": node.id})
+                except KeyError:
+                    pass
+
+        # Compute summary from leaf node
+        leaves = dag.get_leaves()
+        summary_data = {
+            "node_count": dag.node_count,
+            "edge_count": dag.edge_count,
+        }
+        if leaves:
+            belief_result = dag.compute_combined_belief(leaves[-1].id)
+            summary_data.update({
+                "belief": belief_result["belief"],
+                "plausibility": belief_result["plausibility"],
+                "conflict_k": belief_result["conflict_k"],
+                "ignorance": belief_result["ignorance"],
+                "hops": belief_result["hops"],
+                "remediation_count": belief_result["remediation_count"],
+            })
+
+        # Phase 6: UI mapping fields on summary
+        k = summary_data.get("conflict_k", 0.0)
+        bel = summary_data.get("belief", 0.0)
+        plaus = summary_data.get("plausibility", 0.0)
+        m_not_h = 1.0 - plaus if plaus is not None else 0.0
+        rem_count = summary_data.get("remediation_count", 0)
+
+        summary_data["conflict_badge"] = conflict_badge(k)
+        summary_data["disbelief"] = disbelief_indicator(m_not_h)
+        summary_data["remediation"] = remediation_indicator(rem_count)
+        summary_data["recommendations"] = compute_recommendations(present_evidence_groups, present_templates)
+
+        return {
+            "session_id": session_id,
+            "nodes": nodes,
+            "edges": edges,
+            "summary": summary_data,
+        }
+
+    def get_osdu_activity_data(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Get OSDU Activity sync data for a session, suitable for the OSDU tab."""
+        if not self._verity_interceptor:
+            return None
+
+        dag = self._verity_interceptor.get_dag(session_id)
+        if dag.node_count == 0:
+            return None
+
+        sync_adapter = self._verity_interceptor._sync_adapter
+        sync_enabled = sync_adapter is not None
+
+        # Get OSDU settings for deep link URL construction
+        osdu_base_url = ""
+        try:
+            from .settings_store import get_settings_store
+            osdu_base_url = get_settings_store().get_osdu_url()
+        except Exception:
+            pass
+
+        nodes = []
+        for node in dag.topological_sort():
+            osdu_record_id = None
+            osdu_url = None
+            sync_status = "pending"
+
+            if sync_adapter is not None:
+                from .osdu_activity_sync import OSDUActivitySync
+                if isinstance(sync_adapter, OSDUActivitySync):
+                    osdu_record_id = sync_adapter.get_osdu_id(node.id)
+                    if osdu_record_id:
+                        sync_status = "synced"
+                        if osdu_base_url:
+                            osdu_url = f"{osdu_base_url}/api/storage/v2/records/{osdu_record_id}"
+                    else:
+                        sync_status = "pending"
+            else:
+                sync_status = "disabled"
+
+            # Build VERITY extension summary (matches what's stored in OSDU)
+            verity_ext = {
+                "mass_function": node.mass.to_dict(),
+                "belief": node.belief,
+                "plausibility": node.plausibility,
+                "conflict_k": node.conflict_k,
+                "validation_tier": node.validation.overall_tier,
+                "session_id": node.session_id,
+                "evidence_group": node.evidence_group,
+                "status": node.status,
+            }
+
+            # Map parent IDs to OSDU IDs
+            parent_osdu_ids = []
+            if sync_adapter is not None and isinstance(sync_adapter, OSDUActivitySync):
+                for pid in node.parent_ids:
+                    osdu_pid = sync_adapter.get_osdu_id(pid)
+                    if osdu_pid:
+                        parent_osdu_ids.append(osdu_pid)
+
+            nodes.append({
+                "verity_id": node.id,
+                "osdu_record_id": osdu_record_id,
+                "sync_status": sync_status,
+                "name": node.name,
+                "template_id": node.template_id,
+                "osdu_url": osdu_url,
+                "parent_osdu_ids": parent_osdu_ids,
+                "verity_extension": verity_ext,
+            })
+
+        return {
+            "sync_enabled": sync_enabled,
+            "osdu_base_url": osdu_base_url,
+            "nodes": nodes,
+        }
 
     async def validate_response_async(
         self,
         response_text: str,
         tool_outputs: Optional[Dict[str, Any]] = None,
-        context: Optional[str] = None
+        context: Optional[str] = None,
+        session_id: str = "default",
     ) -> Dict[str, Any]:
-        """
-        Validate a Claude response asynchronously without blocking
-
-        This method runs validation in a thread pool executor so it doesn't
-        block the async event loop. Use this for validation that happens
-        during response streaming.
-
-        Args:
-            response_text: Claude's response text
-            tool_outputs: Dictionary of tool outputs
-            context: Original user query
-
-        Returns:
-            Same validation result dictionary as validate_response()
-        """
         loop = asyncio.get_event_loop()
-
-        # Run synchronous validation in thread pool
         result = await loop.run_in_executor(
-            None,  # Use default ThreadPoolExecutor
-            lambda: self.validate_response(response_text, tool_outputs, context)
+            None,
+            lambda: self.validate_response(response_text, tool_outputs, context, session_id),
         )
-
-        # Log results
-        if result.get("validated"):
-            logger.info(f"Async validation complete: {result.get('verdict', 'UNKNOWN')} - "
-                       f"{result.get('summary', {}).get('passed', 0)} passed, "
-                       f"{result.get('summary', {}).get('failed', 0)} failed, "
-                       f"{result.get('summary', {}).get('warnings', 0)} warnings")
-
         return result
-
-    def _append_validation_footer(self, response_text: str, report: SeismicCopReport) -> str:
-        """
-        Append detailed validation footer to response
-
-        Shows principle names, categories, and specific failure reasons
-        """
-        footer = "\n\n---\n\n## Validation Report\n\n"
-
-        # Overall verdict with emoji and stats
-        if report.overall_verdict == "APPROVED":
-            footer += f"✅ **APPROVED** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
-        elif report.overall_verdict == "WARNING":
-            footer += f"⚠️ **WARNING** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
-        else:  # REJECTED
-            footer += f"❌ **REJECTED** • {report.passed} passed • {report.failed} failed • {report.warnings} warnings\n\n"
-
-        # Show validation results (limit to prevent overwhelming)
-        if report.validation_results:
-            footer += "### Checks Applied\n\n"
-
-            # Limit to 10 checks max to prevent cutoff
-            for result in report.validation_results[:10]:
-                # Determine status icon
-                verdict = result.verdict.upper() if hasattr(result, 'verdict') else "UNKNOWN"
-                if verdict == "PASS":
-                    icon = "✅"
-                elif verdict == "WARNING":
-                    icon = "⚠️"
-                elif verdict == "FAIL":
-                    icon = "❌"
-                else:
-                    icon = "⊘"
-
-                # Get category name
-                category_name = result.rule_category.name if hasattr(result.rule_category, 'name') else str(result.rule_category)
-
-                # Truncate long claims
-                claim_text = result.claim[:80] + "..." if len(result.claim) > 80 else result.claim
-
-                # Format as list item
-                footer += f"{icon} **{claim_text}** `{category_name}`\n"
-
-                # Add issue for failures (keep concise)
-                if verdict != "PASS" and result.issue:
-                    # Take first line of issue only
-                    issue_first_line = result.issue.split('\n')[0].strip()
-                    if issue_first_line:
-                        footer += f"  → *{issue_first_line[:150]}*\n"
-
-                footer += "\n"
-
-            # Show count if more checks exist
-            if len(report.validation_results) > 10:
-                footer += f"*... and {len(report.validation_results) - 10} more checks*\n\n"
-
-        # Add critical violations section (compact)
-        if report.hard_block_violations:
-            footer += "### Critical Violations\n\n"
-            for i, violation in enumerate(report.hard_block_violations[:3], 1):
-                category = violation.rule_category.name if hasattr(violation.rule_category, 'name') else str(violation.rule_category)
-                issue = violation.issue[:200] if violation.issue else "No details"
-                footer += f"{i}. **{category}**: {issue}\n"
-
-            if len(report.hard_block_violations) > 3:
-                footer += f"\n*... and {len(report.hard_block_violations) - 3} more violations*\n"
-            footer += "\n"
-
-        # Add warnings section (compact)
-        elif report.soft_warnings and report.overall_verdict != "APPROVED":
-            footer += "### Warnings\n\n"
-            for i, warning in enumerate(report.soft_warnings[:2], 1):
-                category = warning.rule_category.name if hasattr(warning.rule_category, 'name') else str(warning.rule_category)
-                issue = warning.issue[:200] if warning.issue else "No details"
-                footer += f"{i}. **{category}**: {issue}\n"
-
-            if len(report.soft_warnings) > 2:
-                footer += f"\n*... and {len(report.soft_warnings) - 2} more warnings*\n"
-            footer += "\n"
-
-        return response_text + footer
 
 
 # Singleton instance
@@ -311,18 +541,8 @@ def get_validation_wrapper() -> ValidationWrapper:
 def validate_claude_response(
     response_text: str,
     tool_outputs: Optional[Dict[str, Any]] = None,
-    context: Optional[str] = None
+    context: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Convenience function to validate a Claude response
-
-    Args:
-        response_text: Claude's response text
-        tool_outputs: Dictionary of tool outputs
-        context: Original user query
-
-    Returns:
-        Validation result dictionary
-    """
+    """Convenience function to validate a Claude response."""
     wrapper = get_validation_wrapper()
     return wrapper.validate_response(response_text, tool_outputs, context)

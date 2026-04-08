@@ -5,6 +5,7 @@ Tests parsing of real Volve well data files from FATSO.
 No synthetic data — all tests read actual Equinor Volve files.
 """
 
+import numpy as np
 import pytest
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app.well_data_parser import (
     parse_formation_markers,
     parse_checkshots,
     parse_las_file,
+    merge_las_curves,
     WellHeader,
     FormationMarker,
     CheckshotEntry,
@@ -246,3 +248,101 @@ class TestParseLASFile:
         for curve_name, curve_data in log_data.curves.items():
             assert len(curve_data) == depth_len, \
                 f"{curve_name}: {len(curve_data)} samples != {depth_len} depth samples"
+
+
+# =============================================================================
+# Tests for merge_las_curves — synthetic data (no disk dependency)
+# =============================================================================
+
+
+class TestMergeLasCurves:
+    """Test merging curves from multiple LAS files."""
+
+    def _make_log(self, well_name, depth, curves, curve_names=None):
+        """Create a WellLogData from arrays."""
+        if curve_names is None:
+            curve_names = list(curves.keys())
+        return WellLogData(
+            well_name=well_name,
+            start_depth=float(depth[0]),
+            stop_depth=float(depth[-1]),
+            step=float(depth[1] - depth[0]) if len(depth) > 1 else 0.0,
+            depth_values=np.array(depth, dtype=np.float64),
+            curve_names=curve_names,
+            curves={k: np.array(v, dtype=np.float64) for k, v in curves.items()},
+        )
+
+    def test_single_source_unchanged(self):
+        """Single source with no others returns the same data."""
+        depth = np.arange(100) * 0.1524 + 500.0
+        primary = self._make_log("TestWell", depth, {"GR": np.full(100, 60.0)})
+
+        result = merge_las_curves(primary)
+        assert result.curve_names == ["GR"]
+        assert len(result.curves["GR"]) == 100
+
+    def test_new_curve_added_from_secondary(self):
+        """Secondary adds DT curve that primary doesn't have."""
+        depth = np.arange(100) * 0.1524 + 500.0
+        primary = self._make_log("TestWell", depth, {"GR": np.full(100, 60.0)})
+        secondary = self._make_log("TestWell", depth, {"DT": np.full(100, 120.0)})
+
+        result = merge_las_curves(primary, secondary)
+        assert "GR" in result.curve_names
+        assert "DT" in result.curve_names
+        assert len(result.curves["DT"]) == 100
+        np.testing.assert_allclose(result.curves["DT"], 120.0)
+
+    def test_primary_curve_not_overwritten(self):
+        """If both have GR, primary's GR takes priority."""
+        depth = np.arange(100) * 0.1524 + 500.0
+        primary = self._make_log("TestWell", depth, {"GR": np.full(100, 60.0)})
+        secondary = self._make_log("TestWell", depth, {"GR": np.full(100, 999.0)})
+
+        result = merge_las_curves(primary, secondary)
+        np.testing.assert_allclose(result.curves["GR"], 60.0,
+                                   err_msg="Primary GR should not be overwritten")
+
+    def test_different_depth_ranges_interpolated(self):
+        """Secondary with different depth range is interpolated onto primary grid."""
+        primary_depth = np.arange(100) * 0.1524 + 500.0  # 500 to ~515m
+        secondary_depth = np.arange(200) * 0.1524 + 490.0  # 490 to ~520m (wider)
+
+        primary = self._make_log("TestWell", primary_depth, {"GR": np.full(100, 60.0)})
+        # DT with a linear trend for easy interpolation verification
+        dt_values = 100.0 + secondary_depth * 0.1  # linearly increasing
+        secondary = self._make_log("TestWell", secondary_depth, {"DT": dt_values})
+
+        result = merge_las_curves(primary, secondary)
+        assert "DT" in result.curve_names
+        assert len(result.curves["DT"]) == 100  # same length as primary
+
+        # Verify interpolated values are close to expected linear trend
+        expected_dt = 100.0 + primary_depth * 0.1
+        np.testing.assert_allclose(result.curves["DT"], expected_dt, atol=0.1)
+
+    def test_multiple_secondaries(self):
+        """Three sources: petro (GR, RHOB), wireline (DT, DTS), composite (NPHI)."""
+        depth = np.arange(100) * 0.1524 + 500.0
+        primary = self._make_log("TestWell", depth,
+                                 {"GR": np.full(100, 60.0), "RHOB": np.full(100, 2.3)})
+        wireline = self._make_log("TestWell", depth,
+                                  {"DT": np.full(100, 120.0), "DTS": np.full(100, 200.0)})
+        composite = self._make_log("TestWell", depth,
+                                   {"NPHI": np.full(100, 0.15)})
+
+        result = merge_las_curves(primary, wireline, composite)
+        assert set(result.curve_names) == {"GR", "RHOB", "DT", "DTS", "NPHI"}
+
+    def test_nan_in_secondary_preserved(self):
+        """NaN values in secondary curves are preserved after merge."""
+        depth = np.arange(100) * 0.1524 + 500.0
+        primary = self._make_log("TestWell", depth, {"GR": np.full(100, 60.0)})
+
+        dt = np.full(100, 120.0)
+        dt[50:60] = np.nan  # gap in data
+        secondary = self._make_log("TestWell", depth, {"DT": dt})
+
+        result = merge_las_curves(primary, secondary)
+        assert np.isnan(result.curves["DT"][55])  # NaN preserved
+        assert not np.isnan(result.curves["DT"][30])  # valid data preserved

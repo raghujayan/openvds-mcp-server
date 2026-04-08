@@ -20,9 +20,9 @@ from enum import Enum
 
 # Import Phase 1 Compute Agents
 try:
-    from .compute_agents import GlobalSamplerAgent, OutlierDetectorAgent, WindowExtractorAgent
+    from .compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, LateralContinuityAgent, OutlierDetectorAgent, SNRComputeAgent, WellTieAgent, WindowExtractorAgent
 except ImportError:
-    from compute_agents import GlobalSamplerAgent, OutlierDetectorAgent, WindowExtractorAgent
+    from compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, LateralContinuityAgent, OutlierDetectorAgent, SNRComputeAgent, WellTieAgent, WindowExtractorAgent
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +88,13 @@ class SeismicAgentManager:
         self.global_sampler = GlobalSamplerAgent(vds_client=openvds_tools)
         self.outlier_detector = OutlierDetectorAgent(vds_client=openvds_tools)
         self.window_extractor = WindowExtractorAgent(vds_client=openvds_tools)
+        self.coherence_agent = CoherenceComputeAgent(vds_client=openvds_tools)
+        self.snr_agent = SNRComputeAgent(vds_client=openvds_tools)
+        self.lateral_continuity_agent = LateralContinuityAgent(vds_client=openvds_tools)
+        self.well_tie_agent = WellTieAgent(vds_client=openvds_tools)
+        self.formation_top_agent = FormationTopAgent(vds_client=openvds_tools)
 
-        logger.info("SeismicAgentManager initialized (with Phase 1 compute agents)")
+        logger.info("SeismicAgentManager initialized (with Phase 1+2 compute agents)")
     
     async def start_extraction(
         self,

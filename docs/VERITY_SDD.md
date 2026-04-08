@@ -345,7 +345,113 @@ else:
 
 **Why:** An LLM interpretation with no tool-backed evidence is at most 50% belief — it's reasoning without data. The remediation penalty (elevated m(Θ)) follows the patent: the initial reasoning was unreliable, so even the corrected version carries residual uncertainty.
 
-### 5.8 Dempster Combination
+### 5.8 Source Independence and Evidence Groups
+
+#### 5.8.1 The Problem
+
+Dempster's rule of combination assumes that evidence sources are **independent**. In subsurface data, they almost never are:
+
+- **Inline and crossline views** share traces at their intersection and are derived from the same 3D volume, same acquisition, same processing sequence. They are geometrically distinct but statistically correlated.
+- **Amplitude statistics and SNR** computed from the same extracted buffer are functions of each other — one contains information already present in the other.
+- **A well-seismic tie** uses the well log as input, so the log's quality is already baked into the tie result. Combining the log mass function with the tie mass function double-counts the log evidence.
+- **Adjacent inline coherence** shares acquisition geometry, noise characteristics, and processing artifacts with the inlines it compares.
+
+Naively applying Dempster's rule to correlated sources **inflates confidence and understates ignorance**. A system that reports 82% belief when the honest answer is 65% is worse than useless — it erodes the trust it's supposed to build.
+
+#### 5.8.2 Evidence Groups
+
+Every ActivityInstance belongs to an **evidence group** — a label identifying its class of evidence. Sources within the same group share common upstream dependencies and are treated as partially redundant. Sources across different groups are treated as more independent.
+
+**Default evidence groups:**
+
+| Group | What belongs here | Why they're correlated |
+|---|---|---|
+| `seismic_view` | Inline, crossline, timeslice extractions from the same volume | Same acquisition, processing, and geology |
+| `seismic_attribute` | Amplitude stats, SNR, coherence computed from seismic extractions | Derived from the same underlying data |
+| `well_data` | Log curves, formation picks from the same well | Same borehole, same measurement environment |
+| `well_tie` | Well-seismic correlation results | Depends on both well and seismic data |
+| `interpretation` | LLM-generated geological interpretations | Derived from all upstream evidence |
+| `external` | Independent external data (e.g., regional geological model) | Separate data source entirely |
+
+Operators can define custom evidence groups via Settings UI. The group assignment can be overridden per ActivityInstance when the default doesn't fit.
+
+#### 5.8.3 Discounted Combination
+
+When combining sources from the **same** evidence group, a discount factor `d ∈ [0, 1]` attenuates the combination. `d = 0` means fully dependent (no combination benefit — take the maximum). `d = 1` means fully independent (standard Dempster).
+
+```
+m_discounted(H) = m_dempster(H) × d + max(m₁(H), m₂(H)) × (1 - d)
+m_discounted(¬H) = m_dempster(¬H) × d + max(m₁(¬H), m₂(¬H)) × (1 - d)
+m_discounted(Θ) = 1.0 - m_discounted(H) - m_discounted(¬H)
+```
+
+When combining sources from **different** evidence groups, standard Dempster combination applies (discount = 1.0).
+
+**Default discount factors (within same group):**
+
+| Group | Default discount | Rationale |
+|---|---|---|
+| `seismic_view` | 0.5 | Different geometry but same underlying data |
+| `seismic_attribute` | 0.3 | Heavily derived from same buffer |
+| `well_data` | 0.6 | Same well but different physical measurements |
+| `well_tie` | 0.4 | Inherits correlation from both parents |
+| `interpretation` | 0.2 | All interpretations share the same LLM reasoning process |
+| `external` | 0.9 | Genuinely independent, small discount for shared geology |
+
+**Cross-group discount factors (between different groups):**
+
+| Group pair | Default discount | Rationale |
+|---|---|---|
+| `seismic_view` ↔ `well_data` | 0.9 | Different measurement physics — nearly independent |
+| `seismic_view` ↔ `seismic_attribute` | 0.4 | Attribute is derived from the view |
+| `well_data` ↔ `well_tie` | 0.5 | Tie uses the well data as input |
+| `seismic_view` ↔ `well_tie` | 0.7 | Tie uses seismic but adds well constraint |
+| Any ↔ `external` | 0.95 | External data is by definition independent |
+
+All discount factors are configurable via `ThresholdConfig` in Settings UI.
+
+**Why this matters for the user:** The VERITY footer shows the effective discount applied and why. When a geoscientist sees "Confidence: 67% (3 sources, independence discount applied — 2 seismic views share acquisition)", they understand that the system isn't naively inflating confidence. This is the difference between a tool that tells you what you want to hear and a tool that tells you what the evidence actually supports.
+
+#### 5.8.4 UI Explanation (Tooltip)
+
+The VERITY confidence badge displays an info icon (ⓘ) next to the belief score. On hover, a tooltip explains:
+
+```
+─── Source Independence ─────────────────────────
+Why isn't the confidence higher?
+
+VERITY applies independence discounts when combining
+evidence from related sources. Seismic views from
+the same volume share acquisition, processing, and
+geology — they're not fully independent witnesses.
+
+Sources in this interpretation:
+  • Inline 2150 (seismic_view)        ─┐
+  • Crossline 7900 (seismic_view)     ─┤ discount: 0.5
+  • Coherence analysis (seismic_attr) ─┘ discount: 0.3
+
+Cross-group: seismic × attribute     discount: 0.4
+
+A well tie from an independent well would add nearly
+independent evidence (discount: 0.9) and significantly
+reduce the ignorance gap.
+
+[What does this mean? →]
+─────────────────────────────────────────────────
+```
+
+The "[What does this mean? →]" link expands a plain-language explanation:
+
+> Two witnesses who were standing next to each other aren't as convincing as
+> two witnesses in different rooms. Similarly, two seismic views extracted
+> from the same volume — processed by the same algorithm, acquired by the
+> same survey — partly confirm each other, but they're not two fully
+> independent opinions. VERITY accounts for this by reducing how much extra
+> confidence each correlated source adds. The result: confidence scores
+> that reflect what the evidence actually proves, not how many times the
+> same data was sliced differently.
+
+### 5.9 Dempster Combination (with Independence)
 
 When an ActivityInstance has multiple parents providing evidence for the same claim:
 
@@ -354,14 +460,20 @@ For sources m₁ and m₂:
 
 K = m₁(H)·m₂(¬H) + m₁(¬H)·m₂(H)     # conflict
 
-m_combined(H) = [m₁(H)·m₂(H) + m₁(H)·m₂(Θ) + m₁(Θ)·m₂(H)] / (1-K)
-m_combined(¬H) = [m₁(¬H)·m₂(¬H) + m₁(¬H)·m₂(Θ) + m₁(Θ)·m₂(¬H)] / (1-K)
-m_combined(Θ) = [m₁(Θ)·m₂(Θ)] / (1-K)
+m_dempster(H) = [m₁(H)·m₂(H) + m₁(H)·m₂(Θ) + m₁(Θ)·m₂(H)] / (1-K)
+m_dempster(¬H) = [m₁(¬H)·m₂(¬H) + m₁(¬H)·m₂(Θ) + m₁(Θ)·m₂(¬H)] / (1-K)
+m_dempster(Θ) = [m₁(Θ)·m₂(Θ)] / (1-K)
 
-For >2 sources: apply iteratively (associative)
+Then apply independence discount d (see Section 5.8.3):
+m_combined(H) = m_dempster(H) × d + max(m₁(H), m₂(H)) × (1 - d)
+m_combined(¬H) = m_dempster(¬H) × d + max(m₁(¬H), m₂(¬H)) × (1 - d)
+m_combined(Θ) = 1.0 - m_combined(H) - m_combined(¬H)
+
+For >2 sources within same group: apply iteratively (associative)
+For cross-group: determine discount from cross-group table, then combine
 ```
 
-### 5.9 Sequential Propagation
+### 5.10 Sequential Propagation
 
 For sequential dependencies (output of one → input of next):
 
@@ -370,7 +482,7 @@ m_downstream(H) = m_operation(H) × Bel_upstream
 m_downstream(Θ) = 1.0 - m_downstream(H) - m_downstream(¬H)
 ```
 
-### 5.10 Chain Decay
+### 5.11 Chain Decay
 
 ```
 Bel_final = Bel_computed × α^n
@@ -833,3 +945,328 @@ The VERITY data lives in `ExtensionProperties.VERITY` — OSDU stores it but doe
 - Multi-session lineage (each conversation is independent DAG)
 - Cloud-burst HPC dispatch
 - Feedback loop for weight matrix refinement
+
+---
+
+## 11. Integration Layer Contracts (Phase 2)
+
+Phase 2 connects the VERITY core engine to the GeoAgent chat pipeline. All integration code lives in `verity/integration/` — zero changes to `verity/core/`.
+
+### 11.1 ChatInterceptor
+
+Intercepts each tool call during the chat loop, creates an ActivityInstance, computes the mass function from real tool results, and builds the session DAG.
+
+```python
+class ChatInterceptor:
+    def on_tool_call(
+        self, tool_name: str, tool_input: dict, tool_result: Any, session_id: str
+    ) -> ActivityInstance:
+        """Create ActivityInstance from a tool call and add to session DAG."""
+
+    def get_dag(self, session_id: str) -> ActivityDAG:
+        """Return the current DAG for a session."""
+
+    def get_session_context(self, session_id: str) -> dict:
+        """Return context dict for rule engine evaluation.
+
+        Returns:
+            {
+                "tool_calls_made": List[str],     # tool names called
+                "well_data_refs": List[str],       # well-related data URIs
+                "source_count": int,               # number of distinct evidence sources
+                "units_present": bool | None,
+                "crs_specified": bool,
+                "polarity_specified": bool,
+            }
+        """
+```
+
+#### 11.1.1 Tool-Name → Template Mapping
+
+| Tool name pattern | Template ID | Evidence group |
+|---|---|---|
+| `get_survey_metadata`, `osdu_search_*` | `metadata_query` | `seismic_view` |
+| `get_inline`, `get_crossline`, `get_timeslice` | `seismic_extraction` | `seismic_view` |
+| `compute_amplitude_stats`, `get_statistics` | `amplitude_analysis` | `seismic_attribute` |
+| `compute_lateral_continuity` | `spatial_analysis` | `seismic_attribute` |
+| `compute_coherence` | `coherence_check` | `seismic_attribute` |
+| `compute_snr` | `snr_computation` | `seismic_attribute` |
+| `get_well_log`, `extract_log` | `log_extraction` | `well_data` |
+| `compute_well_tie` | `well_seismic_tie` | `well_tie` |
+| `get_formation_tops` | `formation_pick` | `well_data` |
+| (unknown tool) | `metadata_query` | `seismic_view` (passthrough mass: m_theta=1.0) |
+
+#### 11.1.2 Tool-Result → Mass-Function-Input Extraction
+
+The interceptor extracts mass function inputs from MCP tool result dicts:
+
+| Mass function | Keys extracted from tool result |
+|---|---|
+| `seismic_extraction_mass` | `dynamic_range_db`, `null_trace_ratio` (from `_seismic_cop_validation` or `statistics` sub-dict) |
+| `amplitude_analysis_mass` | `contrast_ratio` (computed from `anomaly_mean`, `background_mean`, `background_std`) |
+| `snr_mass` | `snr_db` |
+| `coherence_mass` | `coherence_drop`, `trace_count` |
+| `lateral_continuity_mass` | `continuity_ratio`, `amplitude_correlation` |
+| `log_curve_quality_mass` | `null_ratio`, `value_range`, `sampling_interval` |
+| `well_seismic_tie_mass` | `correlation_coefficient`, `time_shift_ms` |
+| `formation_top_mass` | `num_confirming_curves`, `pick_method` |
+
+If keys are missing, the interceptor falls back to a passthrough mass function: `m(H)=0, m(¬H)=0, m(Θ)=1.0`.
+
+#### 11.1.3 DAG Edge Rules
+
+Edges are added based on temporal ordering within a session:
+- Each tool call is a child of the most recent tool call in the same session (sequential chain).
+- If a tool call's input references the output of a prior tool (by `survey_id` or `inline_number`), an explicit data-dependency edge is added.
+
+### 11.2 ValidationPipeline
+
+Runs the rule engine on Claude's final response text, creates interpretation + validation ActivityInstances, computes combined DS belief, and generates the VERITY footer.
+
+```python
+class ValidationPipeline:
+    def validate(
+        self, response_text: str, interceptor: ChatInterceptor, session_id: str
+    ) -> VerityResult:
+        """Validate a Claude response and compute VERITY scores."""
+```
+
+#### 11.2.1 VerityResult
+
+```python
+@dataclass
+class VerityResult:
+    belief: float                      # Bel(H) after chain decay
+    plausibility: float                # Pl(H) = 1 - m(¬H)
+    conflict_k: float                  # max K across all combinations
+    ignorance: float                   # m(Θ) of final combined mass
+    footer_text: str                   # markdown VERITY footer
+    should_block: bool                 # True if CRITICAL violation
+    validation_result: ValidationResult
+    dag_node_count: int
+    remediation_count: int
+```
+
+#### 11.2.2 VERITY Footer Format
+
+```markdown
+--- VERITY ---
+Confidence: [Bel: {belief:.1%}, Pl: {plausibility:.1%}]  {bar} {level}
+{conflict_line}
+Evidence: {evidence_summary}
+Ignorance: {ignorance:.1%} {ignorance_note}
+Chain: {node_count} activities, {remediation_count} remediated
+--------------
+```
+
+Level thresholds: HIGH (Bel ≥ 70%), MODERATE (40% ≤ Bel < 70%), LOW (Bel < 40%).
+
+### 11.3 RemediationLoop
+
+Maps CRITICAL rule violations to required tool calls and builds constraint prompts for Claude retry.
+
+```python
+@dataclass
+class RemediationAction:
+    rule_id: str                       # which rule failed
+    required_tool: str                 # tool that must be called
+    constraint_text: str               # instruction injected into prompt
+
+class RemediationLoop:
+    def analyze_violations(
+        self, validation_result: ValidationResult
+    ) -> List[RemediationAction]:
+        """Map CRITICAL violations to required tool calls."""
+
+    def build_constraint_prompt(
+        self, actions: List[RemediationAction], original_query: str
+    ) -> str:
+        """Build prompt with injected constraints for Claude retry."""
+
+    def should_retry(self, attempt: int) -> bool:
+        """Max 2 remediation attempts."""
+```
+
+#### 11.3.1 Rule → Tool Mapping
+
+| Rule ID | Required tool | Constraint |
+|---|---|---|
+| VR-C01 | `get_inline` or `get_crossline` | "You MUST extract the data before citing numerical values" |
+| VR-C02 | `get_formation_tops` | "You MUST retrieve formation tops before citing formation names" |
+| VR-C03 | `compute_amplitude_stats` | "You MUST compute amplitude statistics before describing amplitude qualitatively" |
+| VR-C04 | `compute_snr` | "You MUST compute SNR before making quality claims" |
+
+### 11.4 Integration with Existing Code
+
+**validation_wrapper.py** — replaces SeismicCop import:
+- `ValidationWrapper.__init__()` creates `ChatInterceptor` + `ValidationPipeline`
+- New method: `on_tool_call(tool_name, tool_input, result)` delegates to interceptor
+- `validate_response()` delegates to `ValidationPipeline.validate()`
+- Same return contract: `{validated, approved, validated_text, ...}` + VERITY-specific fields
+- Graceful fallback: if VERITY import fails, fall back to SeismicCop
+
+**chat.py** — one line added after `all_tool_outputs[tool_name] = result`:
+```python
+validation_wrapper.on_tool_call(tool_name, tool_input, result)
+```
+
+---
+
+## 12. Persistence Layer Contracts (Phase 3)
+
+Phase 3 adds durable persistence to the Activity DAG. The design is platform-agnostic: VERITY core defines storage interfaces; platform-specific adapters live outside `verity/`.
+
+### 12.1 Two-Tier Architecture
+
+```
+┌──────────────────────────────────────────────────┐
+│              VERITY Core + Integration            │
+│                                                   │
+│  ChatInterceptor / ValidationPipeline             │
+│       │                          │                │
+│       ▼                          ▼                │
+│  PersistenceStore ABC       SyncAdapter ABC       │
+│  (operational store)        (platform sync)       │
+│                                                   │
+├──────────────────────────────────────────────────┤
+│  verity/persistence/         backend/app/         │
+│                                                   │
+│  InMemoryStore (tests)      OSDUActivitySync      │
+│  SQLiteStore (production)   (implements SyncAdapter│
+│                              maps to Activity:1.2.0│
+│                              lives OUTSIDE verity/)│
+└──────────────────────────────────────────────────┘
+```
+
+**SQLite** is always the local operational store — fast reads for DAG computation, write-through on every `save_node()`/`save_edge()`, WAL mode for concurrent access, crash recovery.
+
+**OSDU** is a mandatory sync target when `platform=osdu` in settings. Synchronous writes (not eventual consistency) but runs in parallel with response streaming — non-blocking to the chat loop. The VERITY footer and lineage panel wait for OSDU confirmation before rendering. Failures surface as errors, not silently swallowed.
+
+### 12.2 PersistenceStore ABC
+
+```python
+from abc import ABC, abstractmethod
+from typing import List, Optional
+
+class PersistenceStore(ABC):
+    """Operational store for VERITY Activity DAGs.
+
+    Implementations: InMemoryStore (tests), SQLiteStore (production).
+    All methods use VERITY-native types — no platform-specific imports.
+    """
+
+    @abstractmethod
+    def save_node(self, activity: ActivityInstance) -> None:
+        """Persist an ActivityInstance. Upsert semantics — safe to call twice."""
+
+    @abstractmethod
+    def save_edge(self, parent_id: str, child_id: str, session_id: str) -> None:
+        """Persist a parent→child edge."""
+
+    @abstractmethod
+    def save_session_summary(self, summary: SessionSummary) -> None:
+        """Persist or update a session summary."""
+
+    @abstractmethod
+    def load_dag(self, session_id: str) -> ActivityDAG:
+        """Reconstruct an ActivityDAG from persisted data.
+
+        Returns empty DAG if session not found (no error).
+        """
+
+    @abstractmethod
+    def list_sessions(self) -> List[SessionSummary]:
+        """Return all persisted session summaries, newest first."""
+
+    @abstractmethod
+    def get_session_summary(self, session_id: str) -> Optional[SessionSummary]:
+        """Return summary for a specific session, or None."""
+```
+
+### 12.3 SessionSummary
+
+```python
+@dataclass
+class SessionSummary:
+    session_id: str
+    user_query: Optional[str]
+    final_belief: float
+    final_plausibility: float
+    final_conflict_k: float
+    node_count: int
+    remediation_count: int
+    created_at: datetime
+```
+
+### 12.4 SyncAdapter ABC
+
+```python
+class SyncAdapter(ABC):
+    """Syncs VERITY Activity data to an external platform.
+
+    The interface speaks only in VERITY-native types. Platform-specific
+    mapping (e.g., ActivityInstance → OSDU Activity:1.2.0) lives in the
+    implementation, which resides OUTSIDE verity/.
+    """
+
+    @abstractmethod
+    def sync_node(self, activity: ActivityInstance) -> str:
+        """Sync an ActivityInstance to the platform. Returns platform record ID."""
+
+    @abstractmethod
+    def sync_session(self, session_id: str, dag: ActivityDAG) -> None:
+        """Batch-sync all nodes in a session. Used for end-of-session flush."""
+
+    @abstractmethod
+    def query_activities(self, session_id: str) -> List[dict]:
+        """Query platform for Activity records matching a session.
+
+        Returns list of platform-native dicts (e.g., OSDU Activity records).
+        """
+```
+
+### 12.5 Write Timing
+
+| Store | Trigger | Blocking? |
+|-------|---------|-----------|
+| SQLite | Every `add_node()` / `add_edge()` in ChatInterceptor | Yes (local, <1ms) |
+| OSDU | Every `add_node()` — runs in parallel with response streaming | Synchronous but non-blocking to chat. Footer/lineage panel waits for confirmation. |
+| Session summary | After `ValidationPipeline.validate()` completes | Yes (SQLite). Parallel (OSDU). |
+
+### 12.6 Granularity Interaction
+
+The ADR-003 granularity setting (`off` / `summary` / `full`) controls **what** is persisted, not **when**:
+
+| Granularity | What is persisted |
+|-------------|-------------------|
+| `off` | Nothing — in-memory only (Phase 2 behavior) |
+| `summary` | One ActivityInstance per conversation turn (interpretation + validation nodes only) |
+| `full` | One ActivityInstance per tool call (all nodes in the DAG) |
+
+Default: `summary`. Demo mode: `full`.
+
+### 12.7 Model Serialization
+
+All VERITY models own their serialization:
+
+- `to_dict()` — full representation for storage
+- `from_dict(cls, d)` — reconstruct from dict (classmethod)
+- `to_summary_dict()` — lightweight subset for graph traversal queries (node ID, template, belief, status — no parameters, input_refs, output_refs)
+
+Persistence adapters call `to_dict()` and translate to their storage format. The `to_summary_dict()` is used for lineage panel rendering and graph queries where full detail is not needed.
+
+### 12.8 OSDU Activity:1.2.0 Mapping (Reference)
+
+See Section 9 for the full mapping. The `OSDUActivitySync` implementation (in `backend/app/osdu_activity.py`, NOT in `verity/`) translates:
+
+| VERITY field | OSDU Activity field |
+|---|---|
+| `name` | `data.Name` |
+| `template_id` | `data.ActivityTemplateID` (OSDU master-data reference) |
+| `parent_ids[0]` | `data.ParentActivityID` (OSDU record ID) |
+| `parent_ids[1:]` | `data.PriorActivityIDs` (OSDU record IDs) |
+| `parameters` | `data.Parameters[]` (typed parameter array) |
+| `mass`, `belief`, `plausibility`, `conflict_k`, `validation`, `session_id` | `data.ExtensionProperties.VERITY` |
+| (from settings) | `acl`, `legal` (required OSDU metadata) |
+
+The `OSDUActivitySync` maintains a mapping of VERITY node IDs → OSDU record IDs for ancestry linking.

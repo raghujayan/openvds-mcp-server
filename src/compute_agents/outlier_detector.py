@@ -289,11 +289,21 @@ class OutlierDetectorAgent(BaseComputeAgent):
             except Exception as e:
                 logger.warning(f"Clustering failed: {e}")
 
+        # Compute contrast_ratio for VERITY amplitude_analysis_mass integration.
+        # Use the strongest cluster's mean_z_score (sigma units), or the max
+        # individual outlier z_score if no clusters formed.
+        contrast_ratio = None
+        if clusters:
+            contrast_ratio = max(abs(c['mean_z_score']) for c in clusters)
+        elif outliers:
+            contrast_ratio = max(abs(o['z_score']) for o in outliers)
+
         execution_time_ms = (time.time() - start_time) * 1000
 
         result = {
             'outliers': outliers[:max_outliers],
             'clusters': clusters,
+            'contrast_ratio': contrast_ratio,
             'statistics': {
                 'total_outliers': len(outliers),
                 'total_clusters': len(clusters),

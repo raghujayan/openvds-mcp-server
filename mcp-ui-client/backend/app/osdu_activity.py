@@ -47,6 +47,8 @@ class ActivityManager:
         self.client = client
         self.partition = data_partition_id
         self.granularity = granularity
+        # Cache: base record ID → versioned ID (for ancestry references)
+        self._versioned_ids: Dict[str, str] = {}
 
     def _build_acl(self) -> OSDUAcl:
         """Build default ACL for the partition."""
@@ -67,12 +69,18 @@ class ActivityManager:
         activity: ActivityRecord,
         parent_activity_id: Optional[str] = None,
     ) -> str:
-        """Create an Activity record in OSDU. Returns the record ID."""
+        """Create an Activity record in OSDU. Returns the base record ID.
+
+        For ancestry references (which require versioned IDs), call
+        get_versioned_id() with the returned ID.
+        """
         acl = self._build_acl()
         legal = self._build_legal()
         ancestry_parents: List[str] = []
         if parent_activity_id:
-            ancestry_parents.append(parent_activity_id)
+            # OSDU ancestry requires versioned IDs (e.g., "opendes:...:uuid:version")
+            versioned = self._versioned_ids.get(parent_activity_id, parent_activity_id)
+            ancestry_parents.append(versioned)
 
         record = {
             "kind": "osdu:wks:work-product-component--Activity:1.2.0",
@@ -83,7 +91,13 @@ class ActivityManager:
         }
 
         result = await self.client.create_records([record])
-        return result.recordIds[0]
+        base_id = result.recordIds[0]
+
+        # Cache the versioned ID for ancestry references in future records
+        if result.recordIdVersions:
+            self._versioned_ids[base_id] = result.recordIdVersions[0]
+
+        return base_id
 
     async def link_activities(
         self,

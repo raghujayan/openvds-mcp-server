@@ -227,7 +227,7 @@ start_backend() {
     export MCP_SERVER_PATH="docker"
     export MCP_SERVER_ARGS="exec,-i,-e,ACTIVE_VDS_SOURCE=fatso,-e,ES_ENABLED=true,-e,ES_URL=http://host.docker.internal:9200,-e,ES_INDEX=vds-metadata,-e,HUE_LICENSE_FILE=5053@license.cloud.bluware.com,openvds-mcp-server,python3,src/openvds_mcp_server.py"
     
-    nohup python -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 > /tmp/backend.log 2>&1 &
+    python -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 2>&1 | tee /tmp/backend.log &
     BACKEND_PID=$!
 
     # Wait a bit and check if it's running

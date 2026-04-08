@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.well_data_parser import (
     parse_well_headers, parse_formation_markers, parse_checkshots, parse_las_file,
+    merge_las_curves,
 )
 from app.well_data_validator import (
     validate_well_headers, validate_formation_markers,
@@ -55,7 +56,7 @@ CHECKSHOTS_DIR = WELLS_DIR / "Well_Checkshots"
 LAS_DIR = ORIGINAL_WELLS / "Well_logs_pr_WELL"
 
 def _discover_petrophysical_las() -> dict:
-    """Auto-discover all wells with petrophysical LAS files."""
+    """Auto-discover all wells with petrophysical LAS files (legacy, single-source)."""
     targets = {}
     if not LAS_DIR.exists():
         return targets
@@ -71,6 +72,72 @@ def _discover_petrophysical_las() -> dict:
             well_name = well_dir.name.replace("15_9", "15/9", 1)
             targets[well_name] = las_file
             break
+    return targets
+
+
+# Priority order for LAS subdirectories — higher priority sources are preferred
+# when the same curve exists in multiple files.
+_LAS_SUBDIR_PRIORITY = [
+    "05.PETROPHYSICAL INTERPRETATION",   # Processed petro curves (GR, RHOB, NPHI, etc.)
+    "03.WIRELINE INTERPRETATION",        # Wireline interpretations (may have DT, DTS)
+    "02.COMPOSITE LOG",                  # Composite logs (merged curves)
+    "04.MUDLOG",                         # Mud log data
+    "01.RAW",                            # Raw wireline data
+]
+
+
+def _discover_all_las() -> dict:
+    """Discover all LAS files across ALL subdirectories per well.
+
+    Scans each well directory for LAS files in all numbered subdirectories,
+    not just 05.PETROPHYSICAL. Returns Dict[well_name, List[Path]] with
+    files ordered by priority (petro first, then wireline, composite, etc.).
+
+    This ensures we capture DT/DTS from wireline logs even when the petro
+    interpretation LAS doesn't include them.
+    """
+    targets = {}  # well_name -> [list of LAS paths, ordered by priority]
+    if not LAS_DIR.exists():
+        return targets
+
+    for well_dir in sorted(LAS_DIR.iterdir()):
+        if not well_dir.is_dir():
+            continue
+
+        well_name = well_dir.name.replace("15_9", "15/9", 1)
+        las_files = []
+
+        # First: scan priority subdirectories in order
+        for subdir_name in _LAS_SUBDIR_PRIORITY:
+            subdir = well_dir / subdir_name
+            if not subdir.exists():
+                continue
+
+            # Prefer INPUT LAS (processed input, not computed output)
+            input_files = list(subdir.glob("*INPUT*.LAS"))
+            if input_files:
+                las_files.extend(input_files)
+            else:
+                # Fall back to any LAS file in the directory
+                all_las = list(subdir.glob("*.LAS"))
+                if all_las:
+                    las_files.extend(all_las)
+
+        # Also scan any other numbered subdirectories we might have missed
+        for subdir in sorted(well_dir.iterdir()):
+            if not subdir.is_dir():
+                continue
+            if subdir.name in _LAS_SUBDIR_PRIORITY:
+                continue  # already scanned
+            # Check if it looks like a numbered Volve subdir (e.g., "06.SOMETHING")
+            if subdir.name[:2].isdigit() and "." in subdir.name:
+                for las_file in subdir.glob("*.LAS"):
+                    if las_file not in las_files:
+                        las_files.append(las_file)
+
+        if las_files:
+            targets[well_name] = las_files
+
     return targets
 
 # Well name to marker/checkshot filename mapping
@@ -141,14 +208,39 @@ async def main():
 
     all_logs = {}
     if not args.skip_logs:
-        las_targets = _discover_petrophysical_las()
-        print(f"  Found {len(las_targets)} wells with petrophysical LAS")
-        for well_name, las_path in las_targets.items():
+        las_targets = _discover_all_las()
+        print(f"  Found {len(las_targets)} wells with LAS files (scanning all subdirectories)")
+        for well_name, las_paths in las_targets.items():
             if args.wells and well_name not in args.wells:
                 continue
             try:
-                all_logs[well_name] = parse_las_file(las_path)
-                print(f"  ✓ {well_name}: {len(all_logs[well_name].curve_names)} curves")
+                # Parse all LAS files for this well
+                parsed = []
+                for las_path in las_paths:
+                    try:
+                        parsed.append(parse_las_file(las_path))
+                    except Exception as e:
+                        if args.verbose:
+                            print(f"    ⚠ {well_name}: skipping {las_path.name} — {e}")
+
+                if not parsed:
+                    print(f"  ⚠ {well_name}: no parseable LAS files")
+                    continue
+
+                # Merge curves from all sources (primary = first, i.e. petro)
+                if len(parsed) == 1:
+                    merged = parsed[0]
+                else:
+                    merged = merge_las_curves(parsed[0], *parsed[1:])
+                    extra_curves = set(merged.curve_names) - set(parsed[0].curve_names)
+                    if extra_curves:
+                        print(f"    + {well_name}: merged {extra_curves} from additional LAS files")
+
+                all_logs[well_name] = merged
+                has_dt = "DT" in merged.curve_names
+                print(f"  ✓ {well_name}: {len(merged.curve_names)} curves"
+                      f" (from {len(las_paths)} LAS files)"
+                      f"{' [has DT]' if has_dt else ' [no DT]'}")
             except Exception as e:
                 print(f"  ⚠ {well_name}: LAS parse error — {e}")
 

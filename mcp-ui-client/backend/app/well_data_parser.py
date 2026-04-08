@@ -346,3 +346,99 @@ def parse_las_file(file_path: Path) -> WellLogData:
         depth_values=depth_values,
         curves=curves,
     )
+
+
+# =============================================================================
+# Multi-LAS Curve Merger
+# =============================================================================
+
+def merge_las_curves(primary: WellLogData, *others: WellLogData) -> WellLogData:
+    """Merge curves from multiple LAS files for the same well.
+
+    The primary WellLogData provides the base metadata (well name, coordinates,
+    depth range). Curves from `others` are added if they don't already exist
+    in the primary. When depth grids differ, secondary curves are resampled
+    (linearly interpolated) onto the primary's depth grid.
+
+    Args:
+        primary: Primary WellLogData (e.g., petrophysical interpretation).
+        *others: Additional WellLogData objects (e.g., wireline, composite).
+
+    Returns:
+        Merged WellLogData with union of all curves on the primary depth grid.
+    """
+    if not others:
+        return primary
+
+    merged_curves = dict(primary.curves)
+    merged_names = list(primary.curve_names)
+    merged_units = dict(primary.curve_units)
+    primary_depth = primary.depth_values
+
+    if len(primary_depth) < 2:
+        return primary
+
+    for other in others:
+        if len(other.depth_values) < 2:
+            continue
+
+        for cname in other.curve_names:
+            if cname in merged_curves:
+                # Primary already has this curve — skip (primary takes priority)
+                continue
+
+            other_values = other.curves.get(cname)
+            if other_values is None:
+                continue
+
+            # Replace null values with NaN before interpolation
+            other_clean = np.where(
+                other_values == other.null_value, np.nan, other_values
+            ).astype(np.float64)
+
+            # Resample onto primary depth grid
+            # Only interpolate within the secondary's depth range;
+            # outside that range, fill with NaN.
+            other_depth = other.depth_values.astype(np.float64)
+            resampled = np.full(len(primary_depth), np.nan)
+
+            # Find overlapping range
+            overlap_mask = (
+                (primary_depth >= other_depth.min()) &
+                (primary_depth <= other_depth.max())
+            )
+            if overlap_mask.sum() < 2:
+                continue
+
+            # Build interpolation from non-NaN values only
+            valid = ~np.isnan(other_clean)
+            if valid.sum() < 2:
+                continue
+
+            resampled[overlap_mask] = np.interp(
+                primary_depth[overlap_mask],
+                other_depth[valid],
+                other_clean[valid],
+            )
+
+            merged_curves[cname] = resampled
+            merged_names.append(cname)
+            if cname in other.curve_units:
+                merged_units[cname] = other.curve_units[cname]
+
+    return WellLogData(
+        well_name=primary.well_name,
+        field_name=primary.field_name,
+        start_depth=primary.start_depth,
+        stop_depth=primary.stop_depth,
+        step=primary.step,
+        null_value=primary.null_value,
+        depth_unit=primary.depth_unit,
+        datum_elevation=primary.datum_elevation,
+        latitude=primary.latitude,
+        longitude=primary.longitude,
+        curve_names=merged_names,
+        curve_units=merged_units,
+        depth_values=primary_depth,
+        curves=merged_curves,
+    )

@@ -8,11 +8,19 @@ ScaleOut URL, and data provider configurations.
 
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
 
 from .models.osdu import OSDUSettings, OSDUProfile
+
+# Add project root for verity imports
+_project_root = Path(__file__).parent.parent.parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+from verity.core.models import ThresholdConfig
 
 logger = logging.getLogger("settings-store")
 
@@ -40,6 +48,8 @@ class GeoAgentSettings(BaseModel):
     datahub: DataHubSettings = DataHubSettings()
     scaleout: ScaleOutSettings = ScaleOutSettings()
     osdu: OSDUSettings = OSDUSettings()
+    thresholds: Dict[str, Any] = {}
+    activity_sync_enabled: bool = True
 
 
 class SettingsStore:
@@ -238,6 +248,69 @@ class SettingsStore:
             if "sdms_base_path" in osdu:
                 settings.osdu.sdms_base_path = osdu["sdms_base_path"]
 
+        self._save()
+
+    # =========================================================================
+    # Threshold Settings
+    # =========================================================================
+
+    def get_thresholds(self) -> Dict[str, Any]:
+        """Get current threshold config as dict. Returns SDD defaults for any unset values."""
+        settings = self._load()
+        raw = settings.model_dump()
+        stored = raw.get("thresholds", {})
+        # Merge stored overrides onto SDD defaults
+        config = ThresholdConfig.from_dict(stored) if stored else ThresholdConfig()
+        return config.to_dict()
+
+    def get_threshold_config(self) -> ThresholdConfig:
+        """Get current thresholds as a ThresholdConfig dataclass (for ValidationPipeline)."""
+        settings = self._load()
+        raw = settings.model_dump()
+        stored = raw.get("thresholds", {})
+        return ThresholdConfig.from_dict(stored) if stored else ThresholdConfig()
+
+    def set_thresholds(self, updates: Dict[str, Any]):
+        """Partial-update thresholds. Merges updates onto current config and persists."""
+        settings = self._load()
+        raw = settings.model_dump()
+        current = raw.get("thresholds", {})
+
+        # Deep-merge each category
+        for category, values in updates.items():
+            if category not in current:
+                current[category] = {}
+            if isinstance(values, dict):
+                current[category].update(values)
+            else:
+                current[category] = values
+
+        settings.thresholds = current  # type: ignore[attr-defined]
+        self._save()
+
+    def reset_thresholds(self):
+        """Reset all thresholds to SDD defaults by removing overrides."""
+        settings = self._load()
+        settings.thresholds = {}  # type: ignore[attr-defined]
+        self._save()
+
+    @staticmethod
+    def get_default_thresholds() -> Dict[str, Any]:
+        """Return SDD default thresholds (for UI comparison)."""
+        return ThresholdConfig().to_dict()
+
+    # =========================================================================
+    # Activity Sync Settings
+    # =========================================================================
+
+    def get_activity_sync_enabled(self) -> bool:
+        """Check if OSDU activity sync is enabled."""
+        return self._load().activity_sync_enabled
+
+    def set_activity_sync_enabled(self, enabled: bool):
+        """Enable or disable OSDU activity sync."""
+        settings = self._load()
+        settings.activity_sync_enabled = enabled
         self._save()
 
     def reload(self):

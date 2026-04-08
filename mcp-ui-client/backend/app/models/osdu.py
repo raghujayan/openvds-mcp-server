@@ -77,13 +77,26 @@ class OSDUSettings(BaseModel):
         return self.profiles.get(self.active_profile)
 
     def model_post_init(self, __context: Any) -> None:
-        """After init, resolve flat fields from active profile if they're empty."""
+        """After init, resolve flat fields from active profile.
+
+        The active profile is the source of truth for credentials.
+        Flat fields (url, tenant_id, etc.) are kept for backward compat
+        but are always overwritten from the active profile when it has
+        credentials.  This prevents stale empty-string values in
+        geoagent-settings.json from masking the profile defaults.
+        """
         profile = self.get_active_profile()
-        if profile and not self.url:
+        if profile and profile.has_credentials:
+            # Profile has real credentials — always use them
             self.url = profile.url
             self.tenant_id = profile.tenant_id
             self.client_id = profile.client_id
             self.client_secret = profile.client_secret
+            self.data_partition_id = profile.data_partition_id
+            self.sdms_base_path = profile.sdms_base_path
+        elif profile and not self.url:
+            # Profile exists but no credentials — use it for URL/partition only
+            self.url = profile.url
             self.data_partition_id = profile.data_partition_id
             self.sdms_base_path = profile.sdms_base_path
 

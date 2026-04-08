@@ -1103,6 +1103,216 @@ Example:
                         "required": ["survey_id", "inline_range", "crossline_range"]
                     }
                 ),
+                Tool(
+                    name="compute_coherence",
+                    description="[COMPUTE AGENT] Zone-based seismic coherence analysis. Scans a sub-volume in BOTH inline and crossline directions to FIND discontinuities (faults, edges). Returns coherence_drop, trace_count, 2D coherence maps, and low-coherence region locations. Execution: 2-8 seconds depending on zone size.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_inline, max_inline] in world coordinates — zone to scan",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_crossline, max_crossline] in world coordinates — zone to scan",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices (null = full depth)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "window_size": {
+                                "type": "integer",
+                                "description": "Sliding window size in samples for semblance computation (default: 21, odd recommended)",
+                                "default": 21,
+                                "minimum": 3,
+                                "maximum": 101
+                            },
+                            "coherence_threshold": {
+                                "type": "number",
+                                "description": "Coherence below this is classified as low-coherence / discontinuity (default: 0.6)",
+                                "default": 0.6,
+                                "minimum": 0.1,
+                                "maximum": 0.95
+                            }
+                        },
+                        "required": ["survey_id", "inline_range", "crossline_range"]
+                    }
+                ),
+                Tool(
+                    name="compute_snr",
+                    description="[COMPUTE AGENT] Compute signal-to-noise ratio (SNR) from seismic data. Compares RMS amplitude of a signal window (target zone) to a noise window (quiet zone). Returns snr_db that feeds into VERITY confidence. If noise window is omitted, auto-picks from the shallowest 10% of samples. Execution: 1-4 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "signal_inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_inline, max_inline] world coordinates for signal window",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "signal_crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_crossline, max_crossline] world coordinates for signal window",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "signal_sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_sample, max_sample] indices for signal window",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "noise_inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_inline, max_inline] for noise window (auto-picked if omitted)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "noise_crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_crossline, max_crossline] for noise window",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "noise_sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices for noise window",
+                                "minItems": 2,
+                                "maxItems": 2
+                            }
+                        },
+                        "required": ["survey_id", "signal_inline_range", "signal_crossline_range", "signal_sample_range"]
+                    }
+                ),
+                Tool(
+                    name="compute_lateral_continuity",
+                    description="[COMPUTE AGENT] Compute lateral continuity along a seismic line by measuring trace-to-trace correlation. Returns continuity_ratio (fraction of trace pairs above threshold) and amplitude_correlation (mean correlation). Different from coherence: coherence detects discontinuities, this measures reflector tracking. Execution: 1-5 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "direction": {
+                                "type": "string",
+                                "enum": ["inline", "crossline"],
+                                "description": "Fixed direction — traces are extracted perpendicular to this"
+                            },
+                            "line_number": {
+                                "type": "integer",
+                                "description": "World coordinate of the line to analyze"
+                            },
+                            "sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices (null = full depth)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "correlation_threshold": {
+                                "type": "number",
+                                "description": "Trace pairs with correlation above this are counted as continuous (default: 0.7)",
+                                "default": 0.7,
+                                "minimum": 0.0,
+                                "maximum": 1.0
+                            }
+                        },
+                        "required": ["survey_id", "direction", "line_number"]
+                    }
+                ),
+                # =============================================================================
+                # PHASE 2: WELL-SEISMIC INTEGRATION TOOLS
+                # =============================================================================
+                Tool(
+                    name="compute_well_tie",
+                    description="[COMPUTE AGENT] Compute well-to-seismic synthetic tie. Fetches sonic (DT) + density (RHOB) logs and checkshots from OSDU, generates synthetic seismogram, and cross-correlates with seismic trace at well location. Returns correlation_coefficient and time_shift_ms that feed into VERITY well_seismic_tie_mass(). Execution: 2-5 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier (VDS path or sd:// URL)"
+                            },
+                            "well_name": {
+                                "type": "string",
+                                "description": "Well name in OSDU (e.g., '15/9-F-11 B')"
+                            },
+                            "wavelet_freq_hz": {
+                                "type": "number",
+                                "description": "Ricker wavelet dominant frequency in Hz (default: 25)",
+                                "default": 25.0,
+                                "minimum": 5.0,
+                                "maximum": 80.0
+                            },
+                            "max_shift_samples": {
+                                "type": "integer",
+                                "description": "Maximum lag in samples for cross-correlation shift search (default: 20)",
+                                "default": 20,
+                                "minimum": 1,
+                                "maximum": 100
+                            }
+                        },
+                        "required": ["survey_id", "well_name"]
+                    }
+                ),
+                Tool(
+                    name="confirm_formation_tops",
+                    description="[COMPUTE AGENT] Confirm formation top picks using multi-curve gradient analysis. For each formation top, checks how many log curves show a character change at the pick depth. Returns num_confirming_curves and pick_method per top, feeding into VERITY formation_top_mass(). Execution: 1-2 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "well_name": {
+                                "type": "string",
+                                "description": "Well name in OSDU (e.g., '15/9-F-11 B')"
+                            },
+                            "curve_names": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Log curve mnemonics to check (e.g., ['GR', 'RHOB', 'DT']). If omitted, checks all available curves.",
+                            },
+                            "window_m": {
+                                "type": "number",
+                                "description": "Half-window in meters around pick depth for gradient check (default: 5.0)",
+                                "default": 5.0,
+                                "minimum": 1.0,
+                                "maximum": 50.0
+                            },
+                            "gradient_threshold_sigma": {
+                                "type": "number",
+                                "description": "Gradient must exceed this many standard deviations to confirm (default: 2.0)",
+                                "default": 2.0,
+                                "minimum": 0.5,
+                                "maximum": 5.0
+                            }
+                        },
+                        "required": ["well_name"]
+                    }
+                ),
                 # =============================================================================
                 # INTERACTIVAI DOCUMENTATION SEARCH
                 # =============================================================================
@@ -1959,6 +2169,200 @@ Returns both the raw trace data and a PNG visualization.""",
                         compute_background=arguments.get("compute_background", True),
                         background_decimation=arguments.get("background_decimation", 10)
                     )
+
+                elif name == "compute_coherence":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.coherence_agent.compute_coherence(
+                        survey_id=arguments["survey_id"],
+                        inline_range=tuple(arguments["inline_range"]),
+                        crossline_range=tuple(arguments["crossline_range"]),
+                        sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
+                        window_size=arguments.get("window_size", 21),
+                        coherence_threshold=arguments.get("coherence_threshold", 0.6),
+                    )
+
+                elif name == "compute_snr":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.snr_agent.compute_snr(
+                        survey_id=arguments["survey_id"],
+                        signal_inline_range=tuple(arguments["signal_inline_range"]),
+                        signal_crossline_range=tuple(arguments["signal_crossline_range"]),
+                        signal_sample_range=tuple(arguments["signal_sample_range"]),
+                        noise_inline_range=tuple(arguments["noise_inline_range"]) if arguments.get("noise_inline_range") else None,
+                        noise_crossline_range=tuple(arguments["noise_crossline_range"]) if arguments.get("noise_crossline_range") else None,
+                        noise_sample_range=tuple(arguments["noise_sample_range"]) if arguments.get("noise_sample_range") else None,
+                    )
+
+                elif name == "compute_lateral_continuity":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.lateral_continuity_agent.compute_lateral_continuity(
+                        survey_id=arguments["survey_id"],
+                        direction=arguments["direction"],
+                        line_number=arguments["line_number"],
+                        sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
+                        correlation_threshold=arguments.get("correlation_threshold", 0.7),
+                    )
+
+                # Phase 2: Well-Seismic Integration Tools
+                elif name == "compute_well_tie":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    # Fetch well data from OSDU backend
+                    import httpx
+                    backend_url = "http://host.docker.internal:8000"
+                    well_name = arguments["well_name"]
+                    wavelet_freq_hz = arguments.get("wavelet_freq_hz", 25.0)
+                    max_shift_samples = arguments.get("max_shift_samples", 20)
+
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        # Fetch DT + RHOB logs
+                        log_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/get-well-logs",
+                            json={"well_name": well_name, "curves": ["DT", "RHOB"]}
+                        )
+                        log_data = log_resp.json()
+                        if log_data.get("error"):
+                            return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch logs: {log_data['error']}"}))]
+
+                        # Fetch checkshots for MD→TWT conversion
+                        cs_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/get-well-checkshots",
+                            json={"well_name": well_name}
+                        )
+                        cs_data = cs_resp.json()
+                        if cs_data.get("error") or not cs_data.get("checkshots"):
+                            return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch checkshots: {cs_data.get('error', 'no data')}"}))]
+
+                    # Convert MD to TWT using checkshots
+                    import numpy as np
+                    checkshots = cs_data["checkshots"]
+                    cs_md = np.array([c["md"] for c in checkshots])
+                    cs_twt = np.array([c["twt"] for c in checkshots])
+
+                    curves = log_data["curves"]
+                    depth = np.array(curves["DEPTH"])
+                    dt_values = np.array(curves["DT"])
+                    rhob_values = np.array(curves["RHOB"])
+
+                    # Interpolate MD → TWT
+                    sonic_twt = np.interp(depth, cs_md, cs_twt)
+                    density_twt = sonic_twt  # same depth axis
+
+                    # Extract seismic trace at well location
+                    from well_positioning import compute_well_survey_position
+                    survey_id = arguments["survey_id"]
+
+                    # Get well coordinates from OSDU
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        well_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/list-wells",
+                            json={"field_name": well_name, "limit": 1}
+                        )
+                        well_list = well_resp.json()
+
+                    if not well_list.get("wells"):
+                        return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' not found in OSDU"}))]
+
+                    well = well_list["wells"][0]
+                    well_pos = compute_well_survey_position(
+                        latitude=well["latitude"],
+                        longitude=well["longitude"],
+                        survey_id=survey_id,
+                        vds_client=self.vds_client,
+                    )
+
+                    if not well_pos.inside_survey:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' is outside survey bounds"}))]
+
+                    trace_result = await self.vds_client.extract_trace(
+                        survey_id=survey_id,
+                        inline_number=well_pos.inline,
+                        crossline_number=well_pos.crossline,
+                    )
+                    seismic_trace = np.array(trace_result["trace"])
+                    # Build TWT axis from VDS metadata
+                    sample_start = trace_result.get("sample_start", 0)
+                    sample_step = trace_result.get("sample_step", 4)
+                    seismic_twt = np.arange(len(seismic_trace)) * sample_step + sample_start
+
+                    # Run well tie computation
+                    result = self.agent_manager.well_tie_agent.compute_well_tie(
+                        sonic_twt=sonic_twt,
+                        sonic_values=dt_values,
+                        density_twt=density_twt,
+                        density_values=rhob_values,
+                        seismic_trace=seismic_trace,
+                        seismic_twt=seismic_twt,
+                        wavelet_freq_hz=wavelet_freq_hz,
+                        max_shift_samples=max_shift_samples,
+                    )
+                    result["well_name"] = well_name
+                    result["well_position"] = {"inline": well_pos.inline, "crossline": well_pos.crossline}
+
+                elif name == "confirm_formation_tops":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    import httpx
+                    backend_url = "http://host.docker.internal:8000"
+                    well_name = arguments["well_name"]
+                    curve_names = arguments.get("curve_names", ["GR", "RHOB", "DT"])
+                    window_m = arguments.get("window_m", 5.0)
+                    gradient_threshold_sigma = arguments.get("gradient_threshold_sigma", 2.0)
+
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        # Fetch formation tops
+                        info_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/get-well-info",
+                            json={"well_name": well_name}
+                        )
+                        info_data = info_resp.json()
+                        if info_data.get("error"):
+                            return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch well info: {info_data['error']}"}))]
+
+                        raw_tops = info_data.get("formation_tops", [])
+                        if not raw_tops:
+                            return [TextContent(type="text", text=json.dumps({"error": f"No formation tops found for {well_name}"}))]
+
+                        formation_tops = [
+                            {"name": t.get("MarkerName", "Unknown"), "md": float(t.get("MarkerMeasuredDepth", 0))}
+                            for t in raw_tops
+                            if t.get("MarkerMeasuredDepth") is not None
+                        ]
+
+                        # Fetch log curves
+                        log_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/get-well-logs",
+                            json={"well_name": well_name, "curves": curve_names}
+                        )
+                        log_data = log_resp.json()
+                        if log_data.get("error"):
+                            return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch logs: {log_data['error']}"}))]
+
+                    result = self.agent_manager.formation_top_agent.confirm_formation_tops(
+                        formation_tops=formation_tops,
+                        log_curves=log_data["curves"],
+                        window_m=window_m,
+                        gradient_threshold_sigma=gradient_threshold_sigma,
+                    )
+                    result = {"well_name": well_name, "formation_tops": result, "curves_checked": curve_names}
 
                 # Data Integrity / Validation Tools
                 elif name == "validate_extracted_statistics":
