@@ -14,3 +14,6 @@ export * from './3d/SeismicCanvas';
 export { SurveyMap } from './SurveyMap';
 export { ResizableSplitter } from './ResizableSplitter';
 export { SettingsModal } from './SettingsModal';
+export { LineagePanel } from './LineagePanel';
+export { OSDUActivityTab } from './OSDUActivityTab';
+export { ThresholdPanel } from './ThresholdPanel';

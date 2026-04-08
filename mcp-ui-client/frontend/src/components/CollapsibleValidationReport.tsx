@@ -1,5 +1,7 @@
 /**
- * CollapsibleValidationReport - Collapsible container for validation reports
+ * CollapsibleValidationReport - Collapsible container for VERITY validation reports
+ *
+ * Displays confidence scores in the always-visible header and full details on expand.
  */
 
 import React, { useState } from 'react';
@@ -9,11 +11,32 @@ interface CollapsibleValidationReportProps {
   verdict: 'APPROVED' | 'WARNING' | 'REJECTED';
 }
 
-export function CollapsibleValidationReport({ content, verdict }: CollapsibleValidationReportProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+function parseVerityScores(content: string): { belief: number | null; plausibility: number | null; level: string | null } {
+  // Parse "Bel: 82.7%, Pl: 99.2%" from VERITY footer
+  const belMatch = content.match(/Bel:\s*([\d.]+)%/);
+  const plMatch = content.match(/Pl:\s*([\d.]+)%/);
+  const levelMatch = content.match(/\b(HIGH|MODERATE|LOW)\b/);
+  return {
+    belief: belMatch ? parseFloat(belMatch[1]) / 100 : null,
+    plausibility: plMatch ? parseFloat(plMatch[1]) / 100 : null,
+    level: levelMatch ? levelMatch[1] : null,
+  };
+}
 
-  // Use neutral colors regardless of verdict
-  const colors = { bg: '#3a4149', border: '#9ca3af', text: '#cedfe7' };
+function getConfidenceColor(level: string | null): string {
+  if (level === 'HIGH') return '#22c55e';
+  if (level === 'MODERATE') return '#f59e0b';
+  if (level === 'LOW') return '#ef4444';
+  return '#9ca3af';
+}
+
+export function CollapsibleValidationReport({ content, verdict: _verdict }: CollapsibleValidationReportProps) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const scores = parseVerityScores(content);
+  const isVerity = scores.belief !== null;
+  const confidenceColor = getConfidenceColor(scores.level);
+
+  const colors = { bg: '#3a4149', border: isVerity ? confidenceColor + '66' : '#9ca3af', text: '#cedfe7' };
 
   return (
     <div style={{
@@ -39,7 +62,7 @@ export function CollapsibleValidationReport({ content, verdict }: CollapsibleVal
           outline: 'none'
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = colors.bg.replace('1e', '2e');
+          e.currentTarget.style.backgroundColor = '#4a5259';
         }}
         onMouseLeave={(e) => {
           e.currentTarget.style.backgroundColor = colors.bg;
@@ -50,7 +73,7 @@ export function CollapsibleValidationReport({ content, verdict }: CollapsibleVal
             width: '8px',
             height: '8px',
             borderRadius: '50%',
-            backgroundColor: colors.text,
+            backgroundColor: isVerity ? confidenceColor : colors.text,
             animation: 'pulse 2s ease-in-out infinite'
           }}></div>
           <span style={{
@@ -58,8 +81,41 @@ export function CollapsibleValidationReport({ content, verdict }: CollapsibleVal
             fontWeight: 600,
             color: colors.text
           }}>
-            Validation Report
+            {isVerity ? 'VERITY' : 'Validation Report'}
           </span>
+          {/* Confidence scores visible in header */}
+          {isVerity && scores.belief !== null && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: '4px' }}>
+              <span style={{
+                fontSize: '12px', fontFamily: 'monospace', color: confidenceColor, fontWeight: 600,
+              }}>
+                Bel: {(scores.belief * 100).toFixed(1)}%
+              </span>
+              {scores.plausibility !== null && (
+                <span style={{
+                  fontSize: '12px', fontFamily: 'monospace', color: '#3b82f6', fontWeight: 600,
+                }}>
+                  Pl: {(scores.plausibility * 100).toFixed(1)}%
+                </span>
+              )}
+              {/* Mini confidence bar */}
+              <div style={{
+                width: '60px', height: '6px', backgroundColor: '#1e2530',
+                borderRadius: '3px', overflow: 'hidden',
+              }}>
+                <div style={{
+                  width: `${scores.belief * 100}%`, height: '100%',
+                  backgroundColor: confidenceColor, borderRadius: '3px',
+                }} />
+              </div>
+              <span style={{
+                fontSize: '10px', padding: '1px 6px', borderRadius: '8px',
+                backgroundColor: confidenceColor + '22', color: confidenceColor, fontWeight: 600,
+              }}>
+                {scores.level}
+              </span>
+            </div>
+          )}
         </div>
         <svg
           width="20"

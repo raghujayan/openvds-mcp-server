@@ -84,3 +84,176 @@ export interface ToolResult {
   preview?: string;
   error?: string;
 }
+
+// ---------------------------------------------------------------------------
+// VERITY Lineage types
+// ---------------------------------------------------------------------------
+
+export interface MassDiagnostics {
+  template: string;
+  inputs: Record<string, any>;
+  steps: string[];
+  result: string;
+}
+
+export interface LineageNode {
+  id: string;
+  template_id: string;
+  name: string;
+  parent_ids: string[];
+  belief: number;
+  plausibility: number;
+  conflict_k: number;
+  evidence_group: string;
+  status: string;
+  session_id: string;
+  diagnostics?: MassDiagnostics | null;
+  extracted_stats?: Record<string, any> | null;
+  plain_name?: string;
+  category?: string;
+  compute_tier?: string;
+}
+
+export interface LineageEdge {
+  parent_id: string;
+  child_id: string;
+}
+
+export interface ConflictBadge {
+  level: 'green' | 'yellow' | 'red';
+  label: string;
+}
+
+export interface DisbeliefIndicator {
+  visible: boolean;
+  label: string;
+}
+
+export interface Recommendation {
+  action: string;
+  reason: string;
+  impact: 'high' | 'moderate' | 'low';
+  expected_boost: number;
+}
+
+export interface RemediationIndicator {
+  visible: boolean;
+  label: string;
+}
+
+export interface LineageSummary {
+  node_count: number;
+  edge_count?: number;
+  belief?: number;
+  plausibility?: number;
+  conflict_k?: number;
+  ignorance?: number;
+  hops?: number;
+  remediation_count?: number;
+  conflict_badge?: ConflictBadge;
+  disbelief?: DisbeliefIndicator;
+  recommendations?: Recommendation[];
+  remediation?: RemediationIndicator;
+}
+
+export interface LineageData {
+  session_id: string;
+  nodes: LineageNode[];
+  edges: LineageEdge[];
+  summary: LineageSummary;
+}
+
+// ---------------------------------------------------------------------------
+// VERITY Threshold Settings types
+// ---------------------------------------------------------------------------
+
+export interface SeismicExtractionThresholds {
+  dynamic_range_excellent_db: number;
+  dynamic_range_good_db: number;
+  dynamic_range_fair_db: number;
+  belief_cap: number;
+}
+
+export interface AmplitudeAnalysisThresholds {
+  sigma_strong: number;
+  sigma_notable: number;
+  sigma_marginal: number;
+}
+
+export interface SNRThresholds {
+  excellent_db: number;
+  good_db: number;
+  marginal_db: number;
+}
+
+export interface LateralContinuityThresholds {
+  ratio_strong: number;
+  correlation_strong: number;
+}
+
+export interface CoherenceThresholds {
+  drop_strong: number;
+  trace_count_min: number;
+  drop_moderate: number;
+}
+
+export interface WellLogThresholds {
+  null_ratio_acceptable: number;
+  correlation_strong: number;
+  correlation_moderate: number;
+  confirming_curves_strong: number;
+  confirming_curves_moderate: number;
+}
+
+export interface InterpretationThresholds {
+  base_cap: number;
+  remediation_penalty: number;
+}
+
+export interface ChainDecayConfig {
+  alpha: number;
+}
+
+export interface IndependenceConfig {
+  within_group: Record<string, number>;
+  cross_group: Record<string, number>;
+  default_cross_discount: number;
+}
+
+export interface ThresholdConfig {
+  seismic_extraction: SeismicExtractionThresholds;
+  amplitude_analysis: AmplitudeAnalysisThresholds;
+  snr: SNRThresholds;
+  lateral_continuity: LateralContinuityThresholds;
+  coherence: CoherenceThresholds;
+  well_log: WellLogThresholds;
+  interpretation: InterpretationThresholds;
+  chain_decay: ChainDecayConfig;
+  independence: IndependenceConfig;
+}
+
+export interface ThresholdSettingsResponse {
+  thresholds: ThresholdConfig;
+  defaults: ThresholdConfig;
+}
+
+// ---------------------------------------------------------------------------
+// OSDU Activity Sync types
+// ---------------------------------------------------------------------------
+
+export interface OSDUActivityNode {
+  verity_id: string;
+  osdu_record_id: string | null;
+  sync_status: 'synced' | 'pending' | 'failed' | 'disabled';
+  name: string;
+  template_id: string;
+  osdu_url: string | null;
+  parent_osdu_ids: string[];
+  verity_extension: Record<string, any>;
+}
+
+export interface OSDUActivityData {
+  sync_enabled: boolean;
+  osdu_base_url: string;
+  nodes: OSDUActivityNode[];
+}

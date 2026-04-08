@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogOut, Key, ExternalLink } from 'lucide-react';
+import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogOut, Key, ExternalLink, SlidersHorizontal } from 'lucide-react';
+import { ThresholdPanel } from './ThresholdPanel';
+import type { ThresholdConfig } from '../types/chat';
 
 // API base URL
 const API_BASE = 'http://localhost:8000';
@@ -50,7 +52,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout' | 'osdu'>('datahub');
+  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout' | 'osdu' | 'thresholds'>('datahub');
   const [settings, setSettings] = useState<SettingsState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -91,12 +93,18 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [osduManualToken, setOsduManualToken] = useState('');
   const [osduAuthLoading, setOsduAuthLoading] = useState(false);
 
+  // Thresholds state
+  const [thresholds, setThresholds] = useState<ThresholdConfig | null>(null);
+  const [thresholdDefaults, setThresholdDefaults] = useState<ThresholdConfig | null>(null);
+  const [resettingThresholds, setResettingThresholds] = useState(false);
+
   // Load settings on mount
   useEffect(() => {
     if (isOpen) {
       loadSettings();
       checkAuthStatus();
       checkOsduAuthStatus();
+      loadThresholds();
     }
   }, [isOpen]);
 
@@ -283,6 +291,83 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   };
 
+  const loadThresholds = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/thresholds`);
+      if (response.ok) {
+        const data = await response.json();
+        setThresholds(data.thresholds);
+        setThresholdDefaults(data.defaults);
+        // thresholds loaded fresh
+      }
+    } catch (e) {
+      // Ignore - thresholds tab will show loading state
+    }
+  };
+
+  const handleThresholdChange = (category: string, field: string, value: any) => {
+    if (!thresholds) return;
+    setThresholds(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        [category]: {
+          ...(prev as any)[category],
+          [field]: value,
+        },
+      };
+    });
+    // mark unsaved
+  };
+
+  const handleResetThresholdCategory = (category: string) => {
+    if (!thresholdDefaults) return;
+    setThresholds(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        [category]: { ...(thresholdDefaults as any)[category] },
+      };
+    });
+    // mark unsaved
+  };
+
+  const saveThresholds = async () => {
+    if (!thresholds) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/thresholds`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(thresholds),
+      });
+      if (!response.ok) throw new Error('Failed to save thresholds');
+      setSuccess('Thresholds saved successfully');
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to save thresholds');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetAllThresholds = async () => {
+    setResettingThresholds(true);
+    setError(null);
+    try {
+      const response = await fetch(`${API_BASE}/api/settings/thresholds/reset`, { method: 'POST' });
+      if (!response.ok) throw new Error('Failed to reset thresholds');
+      await loadThresholds();
+      setSuccess('Thresholds reset to SDD defaults');
+      setTimeout(() => setSuccess(null), 3000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to reset thresholds');
+    } finally {
+      setResettingThresholds(false);
+    }
+  };
+
   const loadDataProviders = async () => {
     setLoadingProviders(true);
     try {
@@ -328,6 +413,12 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   };
 
   const saveSettings = async () => {
+    // Thresholds has its own save path
+    if (activeTab === 'thresholds') {
+      await saveThresholds();
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -525,6 +616,28 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           >
             <Database size={16} />
             OSDU
+          </button>
+          <button
+            onClick={() => setActiveTab('thresholds')}
+            style={{
+              flex: 1,
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              border: 'none',
+              backgroundColor: activeTab === 'thresholds' ? '#2c323a' : 'transparent',
+              color: activeTab === 'thresholds' ? '#cedfe7' : '#9ca3af',
+              cursor: 'pointer',
+              borderBottom: activeTab === 'thresholds' ? '2px solid #1976d2' : '2px solid transparent',
+              fontSize: '14px',
+              fontWeight: 500,
+              transition: 'all 0.2s'
+            }}
+          >
+            <SlidersHorizontal size={16} />
+            Thresholds
           </button>
         </div>
 
@@ -1240,6 +1353,58 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       Identifier for the data provider (used for DataHub integration).
                     </p>
                   </div>
+                </div>
+              )}
+
+              {/* Thresholds Tab */}
+              {activeTab === 'thresholds' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  <div style={{
+                    padding: '10px 14px',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    border: '1px solid rgba(59, 130, 246, 0.2)',
+                    borderRadius: '8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}>
+                    <span style={{ color: '#93c5fd', fontSize: '13px' }}>
+                      VERITY mass function thresholds. SDD defaults are industry-standard values.
+                    </span>
+                    <button
+                      onClick={resetAllThresholds}
+                      disabled={resettingThresholds}
+                      style={{
+                        padding: '6px 12px',
+                        backgroundColor: '#4b5563',
+                        border: 'none',
+                        borderRadius: '6px',
+                        color: '#fff',
+                        fontSize: '12px',
+                        cursor: resettingThresholds ? 'not-allowed' : 'pointer',
+                        whiteSpace: 'nowrap',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      {resettingThresholds ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                      Reset All
+                    </button>
+                  </div>
+
+                  {thresholds && thresholdDefaults ? (
+                    <ThresholdPanel
+                      thresholds={thresholds}
+                      defaults={thresholdDefaults}
+                      onChange={handleThresholdChange}
+                      onResetCategory={handleResetThresholdCategory}
+                    />
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}>
+                      <Loader2 size={24} className="animate-spin" color="#cedfe7" />
+                    </div>
+                  )}
                 </div>
               )}
             </>
