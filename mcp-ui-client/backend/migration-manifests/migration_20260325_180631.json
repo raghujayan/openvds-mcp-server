@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-03-25T18:06:31.988077",
+  "status": "completed",
+  "created_count": 1,
+  "record_ids": [
+    "opendes:survey:2",
+    "opendes:work-product-component--SeismicTraceData:survey2"
+  ],
+  "details": [
+    {
+      "name": "Survey2",
+      "subproject": "demo",
+      "survey_id": "opendes:survey:2",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:survey2"
+    }
+  ],
+  "finalized_at": "2026-03-25T18:06:31.988709"
+}

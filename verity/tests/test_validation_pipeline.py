@@ -108,32 +108,33 @@ class TestWarningDoesNotBlock:
 
 
 class TestVerityFooter:
-    """Validated responses include a VERITY footer with scores."""
+    """Validated responses include a VERITY footer directing users to panel."""
 
-    def test_footer_contains_belief(self):
+    def test_footer_contains_confidence(self):
         ci = ChatInterceptor()
         ci.on_tool_call("get_inline", {}, {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}}, "sess-1")
 
         pipeline = ValidationPipeline()
         result = pipeline.validate("Seismic data shows features.", ci, "sess-1")
         assert "VERITY" in result.footer_text
-        assert "Bel:" in result.footer_text
+        assert "Confidence" in result.footer_text
 
-    def test_footer_contains_conflict(self):
+    def test_footer_contains_panel_prompt(self):
         ci = ChatInterceptor()
         ci.on_tool_call("get_inline", {}, {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}}, "sess-1")
 
         pipeline = ValidationPipeline()
         result = pipeline.validate("Seismic data shows features.", ci, "sess-1")
-        assert "Conflict" in result.footer_text or "K =" in result.footer_text
+        assert "VERITY panel" in result.footer_text
 
-    def test_footer_contains_ignorance(self):
+    def test_footer_contains_reason(self):
         ci = ChatInterceptor()
         ci.on_tool_call("get_inline", {}, {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}}, "sess-1")
 
         pipeline = ValidationPipeline()
         result = pipeline.validate("Seismic data shows features.", ci, "sess-1")
-        assert "Ignorance" in result.footer_text
+        # Footer should explain why to check the panel
+        assert any(word in result.footer_text for word in ["evidence", "data", "confidence", "strengthen"])
 
     def test_footer_level_high(self):
         """Belief >= 70% → HIGH level."""
@@ -237,6 +238,57 @@ class TestConflictDetection:
         )
 
 
+class TestLeafEvidenceParenting:
+    """Interpretation node should only parent to leaf evidence nodes."""
+
+    def test_no_double_counting_in_well_tie_session(self):
+        """In a well-tie session, extraction feeds into well_tie.
+
+        The interpretation node should only connect to well_tie (the leaf),
+        not to both extraction AND well_tie, which would double-count extraction.
+        """
+        ci = ChatInterceptor()
+
+        # Build chain: extraction → well_tie
+        ci.on_tool_call("get_inline", {"survey_id": "s1"},
+                        {"statistics": {"dynamic_range_db": 35, "null_trace_ratio": 0.01}},
+                        "sess-wt")
+        ci.on_tool_call("compute_well_tie", {"survey_id": "s1"},
+                        {"correlation_coefficient": 0.85, "time_shift_ms": 3.0},
+                        "sess-wt")
+
+        pipeline = ValidationPipeline()
+        result = pipeline.validate(
+            "The well tie shows good correlation with seismic data.",
+            ci, "sess-wt",
+        )
+
+        dag = ci.get_dag("sess-wt")
+        # Find the interpretation node
+        interp_nodes = [n for n in dag.topological_sort()
+                        if n.template_id == "interpretation"]
+        assert len(interp_nodes) == 1
+        interp = interp_nodes[0]
+
+        # The extraction node should NOT be a direct parent of interpretation
+        # because it's already an ancestor via the well_tie chain
+        extraction_nodes = [n for n in dag.topological_sort()
+                            if n.template_id == "seismic_extraction"]
+        well_tie_nodes = [n for n in dag.topological_sort()
+                          if n.template_id == "well_seismic_tie"]
+
+        assert len(extraction_nodes) == 1
+        assert len(well_tie_nodes) == 1
+
+        # well_tie should be a parent of interpretation (it's a leaf)
+        assert well_tie_nodes[0].id in interp.parent_ids
+        # extraction should NOT be a direct parent (it's an ancestor via well_tie)
+        assert extraction_nodes[0].id not in interp.parent_ids, (
+            "Extraction node should not be a direct parent of interpretation "
+            "when it's already reachable via well_tie — this causes double-counting"
+        )
+
+
 class TestContextFromInterceptor:
     """ValidationPipeline uses context from ChatInterceptor."""
 
@@ -276,3 +328,92 @@ class TestContextFromInterceptor:
         ]
         assert len(c02_outcomes) == 1
         assert c02_outcomes[0].passed
+
+
+class TestInterpretationAsValidationGate:
+    """End-to-end: interpretation is a validation gate.
+
+    When all rules pass, interpretation is transparent — evidence flows
+    through unchanged. When rules fail, disbelief reduces confidence.
+    With no evidence, nothing flows through (RC1 preserved).
+    """
+
+    def test_metadata_only_session_yields_low_belief(self):
+        """Metadata-only tool calls → belief < 10%.
+
+        osdu_get_well_info maps to metadata_query (passthrough mass).
+        With no real evidence, the final belief should be near zero.
+        """
+        ci = ChatInterceptor()
+        ci.on_tool_call(
+            "osdu_get_well_info",
+            {"well_name": "15/9-F-11 B"},
+            {"well_name": "15/9-F-11 B", "formation_tops": [{"name": "Hugin"}]},
+            "sess-meta",
+        )
+
+        pipeline = ValidationPipeline()
+        result = pipeline.validate(
+            "Well 15/9-F-11 B is located in the Volve field with Hugin formation at 3467m.",
+            ci, "sess-meta",
+        )
+
+        assert result.belief < 0.10, (
+            f"Metadata-only session should have belief < 10%, got {result.belief:.1%}. "
+            f"Interpretation must be bounded by upstream evidence."
+        )
+
+    def test_evidence_session_yields_meaningful_belief(self):
+        """Session with real seismic evidence → belief > 20%.
+
+        compute_snr provides real evidence (SNR 22dB → m_h=0.70).
+        Interpretation should reflect this evidence.
+        """
+        ci = ChatInterceptor()
+        ci.on_tool_call("compute_snr", {}, {"snr_db": 22.0}, "sess-evidence")
+
+        pipeline = ValidationPipeline()
+        result = pipeline.validate(
+            "Data quality is good with SNR of 22 dB.",
+            ci, "sess-evidence",
+        )
+
+        assert result.belief > 0.20, (
+            f"Session with real evidence should have belief > 20%, got {result.belief:.1%}"
+        )
+
+    def test_progressive_confidence_monotonic(self):
+        """Adding evidence should never decrease confidence.
+
+        Simulates Scenario 1: metadata → extraction → SNR.
+        Each step should yield equal or higher belief.
+        """
+        # Step 1: Metadata only
+        ci1 = ChatInterceptor()
+        ci1.on_tool_call(
+            "osdu_get_well_info", {"well_name": "test"},
+            {"well_name": "test"}, "sess-prog",
+        )
+        pipeline = ValidationPipeline()
+        r1 = pipeline.validate("Well data retrieved.", ci1, "sess-prog")
+
+        # Step 2: Add extraction with real stats
+        ci1.on_tool_call(
+            "get_inline", {"survey_id": "s1"},
+            {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}},
+            "sess-prog",
+        )
+        r2 = pipeline.validate("Seismic data extracted from inline.", ci1, "sess-prog")
+
+        # Step 3: Add SNR computation
+        ci1.on_tool_call(
+            "compute_snr", {}, {"snr_db": 18.0}, "sess-prog",
+        )
+        r3 = pipeline.validate("SNR computed at 18 dB, good quality.", ci1, "sess-prog")
+
+        assert r2.belief > r1.belief, (
+            f"Adding extraction should increase belief: r1={r1.belief:.1%} → r2={r2.belief:.1%}"
+        )
+        assert r3.belief > r2.belief, (
+            f"Adding SNR should increase belief: r2={r2.belief:.1%} → r3={r3.belief:.1%}"
+        )

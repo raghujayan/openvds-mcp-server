@@ -8,6 +8,9 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
+# GeoAgent operator identity (shown in VERITY Activity provenance)
+export GEOAGENT_OPERATOR="Raghu Menon"
+
 # Parse arguments
 RESET_MODE=false
 if [ "$1" == "--reset" ]; then

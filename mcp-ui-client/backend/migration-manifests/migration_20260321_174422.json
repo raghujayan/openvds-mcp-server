@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-03-21T17:44:22.480653",
+  "status": "completed",
+  "created_count": 1,
+  "record_ids": [
+    "opendes:master-data--SeismicAcquisitionSurvey:ab40f571823a4bca9914736952233590",
+    "opendes:work-product-component--SeismicTraceData:1138ef5796964c6ab825eee00e8ed43a"
+  ],
+  "details": [
+    {
+      "name": "VolveMorten",
+      "subproject": "converter",
+      "survey_id": "opendes:master-data--SeismicAcquisitionSurvey:ab40f571823a4bca9914736952233590",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:1138ef5796964c6ab825eee00e8ed43a"
+    }
+  ],
+  "finalized_at": "2026-03-21T17:44:24.979128",
+  "rolled_back": true,
+  "rollback_timestamp": "2026-03-21T17:56:32.793386",
+  "rollback_deleted": 2,
+  "rollback_failed": 0
+}

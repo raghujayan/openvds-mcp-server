@@ -634,12 +634,38 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
         for col in df.columns:
             curves[col] = df[col].tolist()
 
+        # Compute VERITY quality metrics from curve data.
+        # These feed into log_curve_quality_mass(null_ratio, value_range, sampling_interval).
+        import numpy as np
+        data_cols = [c for c in df.columns if c != "DEPTH"]
+        total_values = sum(len(df[c]) for c in data_cols) if data_cols else 0
+        null_values = sum(int(df[c].isna().sum()) for c in data_cols) if data_cols else 0
+        null_ratio = null_values / total_values if total_values > 0 else 1.0
+
+        # value_range: max range across all non-depth curves
+        value_range = 0.0
+        for c in data_cols:
+            col_clean = df[c].dropna()
+            if len(col_clean) > 0:
+                vr = float(col_clean.max() - col_clean.min())
+                value_range = max(value_range, vr)
+
+        # sampling_interval: median step between depth samples
+        sampling_interval = 0.1524  # default 6-inch
+        if "DEPTH" in df.columns and len(df) > 1:
+            depth_diffs = np.diff(df["DEPTH"].dropna().values)
+            if len(depth_diffs) > 0:
+                sampling_interval = float(np.median(np.abs(depth_diffs)))
+
         return {
             "well_name": request.well_name,
             "log_id": log_id,
             "curves": curves,
             "row_count": len(df),
             "available_curves": list(df.columns),
+            "null_ratio": round(null_ratio, 6),
+            "value_range": round(value_range, 4),
+            "sampling_interval": round(sampling_interval, 4),
         }
     except HTTPException:
         raise

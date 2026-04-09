@@ -2,7 +2,7 @@
 
 ## RULE #1 — Tool-Backed Evidence Only (MANDATORY)
 
-Claude MUST NOT make interpretive claims (fault presence, anomaly characterization, formation identification, etc.) unless MCP compute tools have provided the quantitative values that support that claim. If the required compute tool does not exist, Claude must say so — never substitute visual interpretation of an image for a missing computation. This is the core VERITY principle: **all evidence flows through tools → mass functions → DS combination → lineage**. An interpretation without tool-backed evidence gets `interpretation_mass` with `base_cap=0.5` at best, and contributes near-zero to combined belief.
+Claude MUST NOT make interpretive claims (fault presence, anomaly characterization, formation identification, etc.) unless MCP compute tools have provided the quantitative values that support that claim. If the required compute tool does not exist, Claude must say so — never substitute visual interpretation of an image for a missing computation. This is the core VERITY principle: **all evidence flows through tools → mass functions → DS combination → lineage**. The interpretation node is a **validation gate** (disbelief-only, transparent when rules pass) — it never generates positive belief. Only tool-backed evidence produces belief.
 
 When building new features: **always check whether the required compute tools exist before implementing the feature.** If tools are missing, flag it immediately — do not proceed with a feature that would force Claude to "eyeball" results. Create the compute tools first.
 
@@ -14,6 +14,12 @@ Any change that touches seismic compute tools, MCP tool registration, mass funct
 **SDMS endpoint:** `https://bluwareadme.energy.azure.com/seistore-svc/api/v3`, partition `opendes`.
 
 Mark system tests with `@pytest.mark.system` so they can be run selectively (they require OSDU connectivity and auth).
+
+## RULE #3 — Demo Scenario Regression Tests (MANDATORY)
+
+Any change that touches mass functions, DS combination logic, the chat interceptor, or the validation pipeline **must** pass the demo scenario regression tests in `verity/tests/test_demo_scenarios.py`. These tests verify structural properties (monotonic confidence, conflict detection, anti-hallucination blocking, correlated source discounting) AND baseline values computed from the real pipeline.
+
+**Baselines are computed, not invented.** Run `python3 -m verity.tests.compute_demo_baselines` to recompute baselines after intentional changes. Update the `_S*_BASELINES` dicts in `test_demo_scenarios.py` with the new values. Never hand-pick thresholds to make tests pass — the baselines must come from the computation script.
 
 ## Gotchas
 

@@ -20,6 +20,29 @@ from sse_starlette.sse import EventSourceResponse
 from ..claude_client import get_claude_client
 from ..mcp_client import get_mcp_client
 from ..validation_wrapper import get_validation_wrapper
+
+# ---------------------------------------------------------------------------
+# LLM status tracking — updated on every Claude API call
+# green  = last call succeeded
+# amber  = last call returned a recoverable error (4xx, billing, rate limit)
+# red    = last call failed with connection error or service unavailable
+# unknown = no calls made yet
+# ---------------------------------------------------------------------------
+_llm_status: Dict[str, Any] = {
+    "color": "unknown",
+    "message": "No API calls yet",
+    "last_checked": None,
+}
+
+
+def _update_llm_status(color: str, message: str) -> None:
+    _llm_status["color"] = color
+    _llm_status["message"] = message
+    _llm_status["last_checked"] = datetime.utcnow().isoformat()
+
+
+def get_llm_status() -> Dict[str, Any]:
+    return dict(_llm_status)
 from .scaleout_tools import (
     get_scaleout_tool_definitions,
     list_plugins, list_workflows, get_workflow, suggest_workflow,
@@ -50,7 +73,119 @@ from ..data_source_mode import (
     is_tool_allowed, get_mode_system_prompt,
 )
 
+from .conversations import _get_conversation_store
+
 logger = logging.getLogger("chat-api")
+
+
+def _persist_user_message(conversation_id: str, messages: list) -> str:
+    """Persist the latest user message and auto-create conversation if needed.
+
+    Returns the conversation_id (may be newly generated).
+    """
+    try:
+        from verity.persistence.conversation_store import MessageRecord
+        store = _get_conversation_store()
+
+        # Auto-create conversation if it doesn't exist
+        if not store.get_conversation(conversation_id):
+            # Auto-title from first user message
+            title = "New Interpretation"
+            if messages:
+                last_msg = messages[-1]
+                if isinstance(last_msg, dict):
+                    content = last_msg.get("content", "")
+                elif hasattr(last_msg, "content"):
+                    content = last_msg.content
+                else:
+                    content = str(last_msg)
+                if isinstance(content, str) and content.strip():
+                    title = content.strip()[:60]
+                elif isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            title = block["text"].strip()[:60]
+                            break
+                        elif hasattr(block, "text"):
+                            title = block.text.strip()[:60]
+                            break
+            store.create_conversation(conversation_id, title)
+            logger.info(f"Auto-created conversation '{conversation_id}': {title}")
+
+        # Save the latest user message
+        if messages:
+            last_msg = messages[-1]
+            if isinstance(last_msg, dict):
+                role = last_msg.get("role", "user")
+                content = last_msg.get("content", "")
+            elif hasattr(last_msg, "role"):
+                role = last_msg.role
+                content = last_msg.content
+            else:
+                role = "user"
+                content = str(last_msg)
+
+            if role == "user":
+                # Serialize content to JSON
+                if isinstance(content, str):
+                    content_json = json.dumps([{"type": "text", "text": content}])
+                elif isinstance(content, list):
+                    content_json = json.dumps([
+                        b if isinstance(b, dict) else b.model_dump() if hasattr(b, "model_dump") else {"type": "text", "text": str(b)}
+                        for b in content
+                    ])
+                else:
+                    content_json = json.dumps([{"type": "text", "text": str(content)}])
+
+                store.save_message(MessageRecord(
+                    id=str(uuid.uuid4()),
+                    conversation_id=conversation_id,
+                    role="user",
+                    content_json=content_json,
+                ))
+    except Exception as e:
+        logger.warning(f"Failed to persist user message (non-fatal): {e}")
+    return conversation_id
+
+
+def _persist_assistant_message(
+    conversation_id: str, content_blocks: list,
+    model: str = None, input_tokens: int = None, output_tokens: int = None,
+) -> None:
+    """Persist the assistant response message."""
+    try:
+        from verity.persistence.conversation_store import MessageRecord
+        store = _get_conversation_store()
+
+        # Serialize content blocks to JSON
+        serialized = []
+        for block in content_blocks:
+            if isinstance(block, dict):
+                # Only persist text blocks (skip tool_use/tool_result for readability)
+                if block.get("type") == "text":
+                    serialized.append(block)
+            elif hasattr(block, "model_dump"):
+                d = block.model_dump()
+                if d.get("type") == "text":
+                    serialized.append(d)
+
+        if not serialized:
+            return  # Nothing to persist
+
+        store.save_message(MessageRecord(
+            id=str(uuid.uuid4()),
+            conversation_id=conversation_id,
+            role="assistant",
+            content_json=json.dumps(serialized),
+            model=model,
+            token_input=input_tokens,
+            token_output=output_tokens,
+        ))
+
+        # Update conversation's updated_at
+        store.update_conversation(conversation_id)
+    except Exception as e:
+        logger.warning(f"Failed to persist assistant message (non-fatal): {e}")
 from ..models.chat import (
     ChatRequest,
     ChatResponse,
@@ -379,6 +514,13 @@ async def chat_message(request: ChatRequest):
         claude = get_claude_client()
         mcp = await get_mcp_client()
 
+        # Ensure conversation_id exists (auto-generate if missing)
+        if not request.conversation_id:
+            request.conversation_id = str(uuid.uuid4())
+
+        # Persist user message and auto-create conversation
+        _persist_user_message(request.conversation_id, request.messages)
+
         # Convert messages to Anthropic format
         anthropic_messages = convert_to_anthropic_messages(request.messages)
 
@@ -614,6 +756,7 @@ OSDU TIPS:
                                         tool_outputs=all_tool_outputs,
                                         context=user_query,
                                         session_id=request.conversation_id or "default",
+                                        model_name=claude.model,
                                     )
 
                                     if validation_result.get("validated"):
@@ -632,6 +775,18 @@ OSDU TIPS:
                                                 if content[i].get("type") == "text":
                                                     content[i]["text"] += validation_footer
                                                     break
+
+                                        # Persist final belief on the conversation
+                                        belief = validation_result.get("summary", {}).get("belief")
+                                        if belief is not None:
+                                            try:
+                                                conv_store = _get_conversation_store()
+                                                conv_store.update_conversation(
+                                                    request.conversation_id or "default",
+                                                    final_belief=belief,
+                                                )
+                                            except Exception as e:
+                                                logger.warning(f"Failed to persist belief: {e}")
                                 except Exception as e:
                                     logger.error(f"Validation error: {e}", exc_info=True)
 
@@ -677,11 +832,18 @@ OSDU TIPS:
 
                             # If no tool calls, we're done
                             if not tool_calls_pending:
+                                # Persist assistant message
+                                _persist_assistant_message(
+                                    request.conversation_id,
+                                    content,
+                                )
+                                _update_llm_status("green", "API call successful")
                                 yield {
                                     "event": "done",
                                     "data": json.dumps({
                                         "message": "Stream complete",
-                                        "iterations": iteration
+                                        "iterations": iteration,
+                                        "conversation_id": request.conversation_id,
                                     })
                                 }
                                 return
@@ -902,6 +1064,14 @@ OSDU TIPS:
 
                     except Exception as stream_err:
                         logger.error(f"Streaming error (iteration {iteration}): {stream_err}", exc_info=True)
+                        # Classify error for LLM status indicator
+                        err_str = str(stream_err).lower()
+                        if any(k in err_str for k in ["credit balance", "billing", "rate limit", "429", "quota"]):
+                            _update_llm_status("amber", str(stream_err)[:200])
+                        elif any(k in err_str for k in ["connection", "timeout", "503", "502", "unreachable"]):
+                            _update_llm_status("red", str(stream_err)[:200])
+                        else:
+                            _update_llm_status("amber", str(stream_err)[:200])
                         yield {
                             "event": "error",
                             "data": json.dumps({"error": f"Streaming error: {stream_err}"})
@@ -957,9 +1127,18 @@ OSDU TIPS:
                 if isinstance(block, ToolUseContent)
             ]
 
+            # Persist assistant message (non-streaming path)
+            _persist_assistant_message(
+                request.conversation_id,
+                [b.model_dump() if hasattr(b, "model_dump") else b for b in content_blocks],
+                model=response.model,
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+            )
+
             return ChatResponse(
                 message=message,
-                conversation_id=request.conversation_id or str(uuid.uuid4()),
+                conversation_id=request.conversation_id,
                 tool_calls=tool_calls if tool_calls else None
             )
 
@@ -969,18 +1148,24 @@ OSDU TIPS:
 
 @router.get("/health")
 async def chat_health():
-    """Check if Claude API is configured"""
+    """Check if Claude API is configured and return LLM status."""
     try:
         claude = get_claude_client()
+        status = get_llm_status()
         return {
             "status": "healthy",
             "model": claude.model,
-            "max_tokens": claude.max_tokens
+            "max_tokens": claude.max_tokens,
+            "llm_status": status["color"],
+            "llm_message": status["message"],
+            "llm_last_checked": status["last_checked"],
         }
     except ValueError as e:
         return {
             "status": "unhealthy",
-            "error": str(e)
+            "error": str(e),
+            "llm_status": "red",
+            "llm_message": str(e),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

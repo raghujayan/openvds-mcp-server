@@ -57,9 +57,11 @@ def amplitude_analysis_mass(
     elif contrast_ratio >= cfg.sigma_notable:
         m_h, m_not_h = 0.45, 0.10
     elif contrast_ratio >= cfg.sigma_marginal:
-        m_h, m_not_h = 0.30, 0.20
+        m_h, m_not_h = 0.30, 0.15
     else:
-        m_h, m_not_h = 0.15, 0.35
+        # Below marginal: low contrast is a neutral observation ("no anomaly"),
+        # not evidence against. High ignorance, modest belief, low disbelief.
+        m_h, m_not_h = 0.10, 0.10
 
     return MassFunction(m_h=m_h, m_not_h=m_not_h, m_theta=1.0 - m_h - m_not_h)
 
@@ -199,19 +201,26 @@ def interpretation_mass(
     was_remediated: bool,
     config: Optional[ThresholdConfig] = None,
 ) -> MassFunction:
-    """SDD Section 5.7: mass from LLM interpretation with validation results."""
+    """Validation gate mass function.
+
+    Interpretation is a gatekeeper, not an evidence source. It NEVER
+    generates positive belief (m_h=0 always). It only generates disbelief
+    when validation rules fail — proportional to the failure severity.
+
+    - All rules pass: passthrough (0, 0, 1.0) — evidence flows unchanged
+    - Some rules fail: disbelief (0, proportional, rest) — penalizes hallucination
+    - Remediated: additional disbelief boost (residual uncertainty)
+    """
     cfg = (config or _DEFAULT_CONFIG).interpretation
 
-    base = validation_pass_rate * cfg.base_cap
+    failure_rate = 1.0 - validation_pass_rate
+    m_not_h = failure_rate * cfg.max_disbelief
 
     if was_remediated:
-        m_h = base * cfg.remediation_penalty
-        m_not_h = 0.10
-    else:
-        m_h = base
-        m_not_h = 0.05
+        m_not_h = min(m_not_h + cfg.remediation_disbelief_boost, 0.60)
 
-    m_theta = 1.0 - m_h - m_not_h
+    m_h = 0.0
+    m_theta = 1.0 - m_not_h
     return MassFunction(m_h=m_h, m_not_h=m_not_h, m_theta=m_theta)
 
 
@@ -336,10 +345,13 @@ def formation_top_mass(
         curve_against = 0.10
     elif num_confirming_curves >= 1:
         curve_quality = 0.35
-        curve_against = 0.15
+        curve_against = 0.10
     else:
-        curve_quality = 0.10
-        curve_against = 0.20
+        # No confirming curves: picks exist (e.g., from OSDU) but haven't
+        # been cross-referenced with log curves in this session. This is
+        # high ignorance (we haven't checked), not disbelief (picks are wrong).
+        curve_quality = 0.15
+        curve_against = 0.05
 
     # Method factor: auto picks are repeatable, manual picks have interpreter bias
     method_factor = 0.9 if pick_method == "auto" else 0.75

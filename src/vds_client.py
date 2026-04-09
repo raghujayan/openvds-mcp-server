@@ -8,6 +8,7 @@ Enhanced with:
 """
 
 import logging
+import time
 from typing import Optional, Dict, List, Any, Tuple
 import asyncio
 from pathlib import Path
@@ -57,10 +58,16 @@ class VDSClient:
     CROSSLINE_DIM = 1   
     INLINE_DIM = 2
     
+    # Cloud VDS handles embed the auth token at open time.  Evict them
+    # before the token's 80%-of-TTL refresh point (Azure AD TTL = 3600s,
+    # so 80% = 2880s).  45 minutes keeps a comfortable margin.
+    CLOUD_HANDLE_TTL_SECONDS = 45 * 60  # 2700s
+
     def __init__(self):
         self.is_connected = False
         self.available_surveys: List[Dict[str, Any]] = []
         self.vds_handles: Dict[str, Any] = {}  # Cache of open VDS handles
+        self._handle_opened_at: Dict[str, float] = {}  # Timestamp per cached handle
         self.demo_mode = False
         self.connection_resolver: Optional[VDSConnectionResolver] = None
         self.survey_resolver = SurveyResolver()
@@ -727,12 +734,25 @@ class VDSClient:
 
         # Strategy 0: Cloud/SDMS URLs — resolve via connection resolver
         if self.survey_resolver.is_cloud(survey_id):
-            if survey_id in self.vds_handles:
-                return self.vds_handles[survey_id]
+            cached = self.vds_handles.get(survey_id)
+            if cached is not None:
+                age = time.time() - self._handle_opened_at.get(survey_id, 0)
+                if age < self.CLOUD_HANDLE_TTL_SECONDS:
+                    return cached
+                # Stale handle — evict and re-open with fresh token
+                logger.info(f"  Cloud handle expired ({age:.0f}s > {self.CLOUD_HANDLE_TTL_SECONDS}s), re-opening: {survey_id}")
+                try:
+                    openvds.close(cached)
+                except Exception:
+                    pass
+                del self.vds_handles[survey_id]
+                self._handle_opened_at.pop(survey_id, None)
+
             logger.info(f"  Cloud/SDMS URL detected, using _open_vds")
             vds_handle = self._open_vds(survey_id)
             if vds_handle:
                 self.vds_handles[survey_id] = vds_handle
+                self._handle_opened_at[survey_id] = time.time()
             return vds_handle
         logger.info(f"  available_surveys type: {type(self.available_surveys)}")
         logger.info(f"  available_surveys length: {len(self.available_surveys)}")

@@ -1,0 +1,16 @@
+{
+  "timestamp": "2026-03-21T16:57:24.194847",
+  "created_count": 1,
+  "record_ids": [
+    "opendes:survey:1",
+    "opendes:survey:1"
+  ],
+  "details": [
+    {
+      "name": "Survey1",
+      "subproject": "demo",
+      "survey_id": "opendes:survey:1",
+      "trace_data_id": "opendes:survey:1"
+    }
+  ]
+}

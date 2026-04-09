@@ -250,10 +250,55 @@ export interface OSDUActivityNode {
   osdu_url: string | null;
   parent_osdu_ids: string[];
   verity_extension: Record<string, any>;
+  // Provenance dimensions
+  category?: 'tool_evidence' | 'ai_validation' | 'scoring';
+  description?: string;
+  actor?: string;
+  operator?: string;
+  model_name?: string;
+  trigger_query?: string | null;
+  input_refs?: Array<{ ref_type: string; uri: string; parameters: Record<string, any> }>;
+  output_refs?: Array<{ ref_type: string; uri: string; parameters: Record<string, any> }>;
+  compute_tier?: string;
+  evidence_group?: string;
+  timestamp?: string | null;
+  validation_rules?: Array<{ rule_id: string; passed: boolean; message: string; tier: string }>;
+  extracted_stats?: Record<string, any> | null;
 }
 
 export interface OSDUActivityData {
   sync_enabled: boolean;
   osdu_base_url: string;
   nodes: OSDUActivityNode[];
+}
+
+// ---------------------------------------------------------------------------
+// Conversation types
+// ---------------------------------------------------------------------------
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  status: 'active' | 'archived';
+  message_count: number;
+  verity_node_count: number;
+  last_message_preview?: string;
+  final_belief?: number | null;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: Array<{
+    id: string;
+    role: MessageRole;
+    content: ContentBlock[];
+    model?: string;
+    created_at: string;
+  }>;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  total: number;
 }

@@ -45,7 +45,7 @@ class OSDUProfile(BaseModel):
 def _default_profiles() -> Dict[str, "OSDUProfile"]:
     return {
         "adme": OSDUProfile(
-            name="adme",
+            name="OSDU (EDI)",
             url=ADME_URL,
             tenant_id=ADME_TENANT,
             client_id=ADME_CLIENT_ID,

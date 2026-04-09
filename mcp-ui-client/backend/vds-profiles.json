@@ -24,8 +24,8 @@
     },
     {
       "id": "osdu",
-      "name": "OSDU",
-      "description": "OSDU Data Platform integration",
+      "name": "OSDU (EDI)",
+      "description": "AWS EDI Subsurface Data Platform",
       "path": "",
       "type": "cloud",
       "icon": "☁️",

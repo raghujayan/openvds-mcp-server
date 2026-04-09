@@ -174,7 +174,7 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
             textTransform: 'uppercase',
             letterSpacing: '0.5px'
           }}>
-            VDS Data Source
+            Subsurface Data Source
           </div>
 
           {/* Error Message */}

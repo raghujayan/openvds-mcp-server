@@ -1,0 +1,30 @@
+{
+  "timestamp": "2026-03-21T17:48:47.776045",
+  "status": "completed",
+  "created_count": 2,
+  "record_ids": [
+    "opendes:master-data--SeismicAcquisitionSurvey:4d619c30a5f342108922887686c401b8",
+    "opendes:work-product-component--SeismicTraceData:0891549142bd4d36bf29cb843fbd3d8a",
+    "opendes:master-data--SeismicAcquisitionSurvey:7818aaee7d014949aa4ce01ce9f70cf3",
+    "opendes:work-product-component--SeismicTraceData:06545be76daa4fabb997be81849655ca"
+  ],
+  "details": [
+    {
+      "name": "penobscot.vds",
+      "subproject": "converter",
+      "survey_id": "opendes:master-data--SeismicAcquisitionSurvey:4d619c30a5f342108922887686c401b8",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:0891549142bd4d36bf29cb843fbd3d8a"
+    },
+    {
+      "name": "gullfaks.vds",
+      "subproject": "converter",
+      "survey_id": "opendes:master-data--SeismicAcquisitionSurvey:7818aaee7d014949aa4ce01ce9f70cf3",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:06545be76daa4fabb997be81849655ca"
+    }
+  ],
+  "finalized_at": "2026-03-21T17:48:51.813639",
+  "rolled_back": true,
+  "rollback_timestamp": "2026-03-21T17:56:34.589669",
+  "rollback_deleted": 4,
+  "rollback_failed": 0
+}

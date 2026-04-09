@@ -29,6 +29,7 @@ from .api import osdu_tools, osdu_settings
 from .api import traces
 from .api import wells
 from .api import mcp_proxy
+from .api import conversations
 from .settings_store import get_settings_store
 
 # Configure logging
@@ -127,6 +128,7 @@ app.include_router(osdu_settings.router)
 app.include_router(traces.router)
 app.include_router(wells.router)
 app.include_router(mcp_proxy.router)
+app.include_router(conversations.router)
 
 
 # ============================================================================
@@ -495,8 +497,8 @@ async def list_vds_profiles():
                     store = get_settings_store()
                     osdu_profile = store.get_osdu_active_profile()
                     if osdu_profile:
-                        profile["description"] = f"Connected to {osdu_profile.name.upper()}"
-                        profile["path"] = osdu_profile.url
+                        profile["description"] = "Connected to AWS EDI"
+                        profile["path"] = ""  # hide internal URL from UI
                 else:
                     profile["available"] = False
                     profile["unavailable_reason"] = "Setup required"

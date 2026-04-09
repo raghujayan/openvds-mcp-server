@@ -186,6 +186,7 @@ class ValidationWrapper:
         tool_outputs: Optional[Dict[str, Any]] = None,
         context: Optional[str] = None,
         session_id: str = "default",
+        model_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Validate a Claude response.
 
@@ -202,7 +203,10 @@ class ValidationWrapper:
 
         # --- VERITY path ---
         if VERITY_AVAILABLE and self._verity_pipeline and self._verity_interceptor:
-            return self._validate_with_verity(response_text, session_id)
+            return self._validate_with_verity(
+                response_text, session_id,
+                trigger_query=context, model_name=model_name,
+            )
 
         # --- SeismicCop fallback ---
         if self._cop is not None:
@@ -218,11 +222,14 @@ class ValidationWrapper:
 
     def _validate_with_verity(
         self, response_text: str, session_id: str,
+        trigger_query: Optional[str] = None,
+        model_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run VERITY validation pipeline."""
         try:
             result: VerityResult = self._verity_pipeline.validate(
                 response_text, self._verity_interceptor, session_id,
+                trigger_query=trigger_query, model_name=model_name,
             )
 
             validated_text = response_text + result.footer_text
@@ -379,6 +386,19 @@ class ValidationWrapper:
         present_templates = set()
         for node in dag.topological_sort():
             summary = self._sanitize_floats(node.to_summary_dict())
+            # Override raw node mass with propagated belief from DAG walk.
+            # The raw mass (node.belief = mass.m_h) doesn't account for
+            # sequential propagation — interpretation nodes show their own
+            # mass instead of the evidence-bounded value. Computing per-node
+            # gives the honest, propagated belief at each point in the DAG.
+            try:
+                propagated = dag.compute_combined_belief(node.id)
+                summary["belief"] = propagated["belief"]
+                summary["plausibility"] = propagated["plausibility"]
+                summary["conflict_k"] = propagated.get("conflict_k", 0.0)
+            except (KeyError, ValueError):
+                pass  # keep raw values if computation fails
+            summary = self._sanitize_floats(summary)
             # Include diagnostics for the lineage panel
             summary["diagnostics"] = self._sanitize_floats(node.parameters.get("_diagnostics"))
             summary["extracted_stats"] = self._sanitize_floats(node.parameters.get("_extracted_stats"))
@@ -455,6 +475,16 @@ class ValidationWrapper:
         except Exception:
             pass
 
+        # Categorize node types for filtering
+        _TOOL_EVIDENCE_TEMPLATES = {
+            "metadata_query", "seismic_extraction", "amplitude_analysis",
+            "snr_computation", "coherence_check", "spatial_analysis",
+            "spectral_decomposition", "rms_amplitude", "instantaneous_attributes",
+            "log_extraction", "formation_pick", "well_seismic_tie",
+        }
+        _AI_VALIDATION_TEMPLATES = {"interpretation", "remediation"}
+        _SCORING_TEMPLATES = {"validation", "confidence_score"}
+
         nodes = []
         for node in dag.topological_sort():
             osdu_record_id = None
@@ -474,7 +504,23 @@ class ValidationWrapper:
             else:
                 sync_status = "disabled"
 
-            # Build VERITY extension summary (matches what's stored in OSDU)
+            # Categorize
+            if node.template_id in _AI_VALIDATION_TEMPLATES:
+                category = "ai_validation"
+            elif node.template_id in _SCORING_TEMPLATES:
+                category = "scoring"
+            else:
+                category = "tool_evidence"
+
+            # Provenance: What, Who, Inputs/Outputs, Why
+            description = node.parameters.get("description", node.name)
+            actor = node.parameters.get("actor", "unknown")
+            trigger_query = node.parameters.get("trigger_query")
+
+            input_refs_data = [r.to_dict() for r in node.input_refs]
+            output_refs_data = [r.to_dict() for r in node.output_refs]
+
+            # Build VERITY extension summary
             verity_ext = {
                 "mass_function": node.mass.to_dict(),
                 "belief": node.belief,
@@ -485,6 +531,17 @@ class ValidationWrapper:
                 "evidence_group": node.evidence_group,
                 "status": node.status,
             }
+
+            # Validation rule details (for expandable display)
+            validation_rules = []
+            if node.validation.rules_evaluated:
+                for r in node.validation.rules_evaluated:
+                    validation_rules.append({
+                        "rule_id": r.rule_id,
+                        "passed": r.passed,
+                        "message": r.message,
+                        "tier": r.enforcement_tier,
+                    })
 
             # Map parent IDs to OSDU IDs
             parent_osdu_ids = []
@@ -503,6 +560,20 @@ class ValidationWrapper:
                 "osdu_url": osdu_url,
                 "parent_osdu_ids": parent_osdu_ids,
                 "verity_extension": verity_ext,
+                # Provenance dimensions
+                "category": category,
+                "description": description,
+                "actor": actor,
+                "operator": node.parameters.get("operator"),
+                "model_name": node.parameters.get("model_name"),
+                "trigger_query": trigger_query,
+                "input_refs": input_refs_data,
+                "output_refs": output_refs_data,
+                "compute_tier": node.compute_tier,
+                "evidence_group": node.evidence_group,
+                "timestamp": node.timestamp_start.isoformat() if node.timestamp_start else None,
+                "validation_rules": validation_rules,
+                "extracted_stats": node.parameters.get("_extracted_stats"),
             })
 
         return {

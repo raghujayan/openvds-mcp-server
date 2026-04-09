@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, UTC
-from typing import Optional
+from typing import Dict, Optional
 
 from verity.core.activity import ActivityDAG
 from verity.core.models import (
@@ -54,12 +54,15 @@ class ValidationPipeline:
     ):
         self._rule_engine = rule_engine or RuleEngine()
         self._config = config or _DEFAULT_CONFIG
+        self._previous_belief: Dict[str, float] = {}  # session_id → last belief
 
     def validate(
         self,
         response_text: str,
         interceptor: ChatInterceptor,
         session_id: str,
+        trigger_query: Optional[str] = None,
+        model_name: Optional[str] = None,
     ) -> VerityResult:
         """Validate a Claude response and compute VERITY scores."""
         # Get context from interceptor
@@ -82,19 +85,40 @@ class ValidationPipeline:
         leaves = dag.get_leaves()
         last_tool_id = leaves[-1].id if leaves else None
 
-        # Add interpretation node — multi-parent merge of ALL evidence nodes.
-        # This is where DS conflict (K) gets computed: when multiple evidence
-        # sources with different mass functions are combined as parents.
+        # Add interpretation node — multi-parent merge of LEAF evidence nodes.
+        # Only connect to evidence nodes that aren't ancestors of other evidence
+        # nodes, so evidence doesn't get double-counted during DS combination.
+        # The DAG structure already propagates ancestor evidence correctly.
         interp_id = str(uuid.uuid4())
         evidence_ids = interceptor.get_evidence_node_ids(session_id)
         if evidence_ids:
-            parent_ids = evidence_ids
+            # Filter to leaf evidence: remove any evidence node that is an
+            # ancestor of another evidence node in the list.
+            evidence_set = set(evidence_ids)
+            ancestor_of_any: set = set()
+            for eid in evidence_ids:
+                ancestor_of_any.update(dag.get_ancestors(eid) & evidence_set)
+            parent_ids = [eid for eid in evidence_ids if eid not in ancestor_of_any]
         elif last_tool_id:
             parent_ids = [last_tool_id]
         else:
             parent_ids = []
         cfg = self._config or ThresholdConfig()
-        base_cap = cfg.interpretation.base_cap
+        failure_rate = 1.0 - pass_rate
+
+        # Resolve actor with model name
+        import os
+        model_display = model_name or "Claude"
+        # Shorten model ID to friendly name (e.g., "claude-sonnet-4-5-20250929" → "Claude Sonnet 4.5")
+        if "opus" in model_display.lower():
+            model_display = "Claude Opus"
+        elif "sonnet" in model_display.lower():
+            model_display = "Claude Sonnet"
+        elif "haiku" in model_display.lower():
+            model_display = "Claude Haiku"
+
+        operator = os.getenv("GEOAGENT_OPERATOR", "Operator")
+
         interp_node = ActivityInstance(
             id=interp_id,
             template_id="interpretation",
@@ -104,6 +128,11 @@ class ValidationPipeline:
             input_refs=[],
             output_refs=[],
             parameters={
+                "description": f"Validated {model_display}'s geological interpretation ({pass_count}/{total} rules passed)",
+                "actor": model_display,
+                "operator": operator,
+                "model_name": model_name,
+                "trigger_query": trigger_query,
                 "response_length": len(response_text),
                 "_diagnostics": {
                     "template": "interpretation",
@@ -111,12 +140,12 @@ class ValidationPipeline:
                         "validation_pass_rate": round(pass_rate, 3),
                         "rules_passed": pass_count,
                         "rules_total": total,
-                        "base_cap": base_cap,
+                        "failure_rate": round(failure_rate, 3),
                     },
                     "steps": [
                         f"{pass_count} of {total} validation rules passed (pass rate: {pass_rate:.0%})",
-                        f"AI interpretation capped at {base_cap:.0%} max (requires tool-backed evidence for higher)",
-                        f"Belief = pass rate ({pass_rate:.2f}) x cap ({base_cap}) = {interp_mass.m_h:.2f}",
+                        "Validation gate: transparent when rules pass, disbelief when rules fail",
+                        f"Disbelief = failure_rate ({failure_rate:.2f}) x max_disbelief ({cfg.interpretation.max_disbelief}) = {interp_mass.m_not_h:.3f}",
                     ],
                     "validation_rules": [
                         {
@@ -125,7 +154,7 @@ class ValidationPipeline:
                         }
                         for r in validation_result.rules_evaluated
                     ],
-                    "result": f"m(H)={interp_mass.m_h:.3f}, m(~H)={interp_mass.m_not_h:.3f}, m(Theta)={interp_mass.m_theta:.3f}",
+                    "result": f"Support={interp_mass.m_h:.3f}, Doubt={interp_mass.m_not_h:.3f}, Uncertainty={interp_mass.m_theta:.3f}",
                 },
             },
             validation=validation_result,
@@ -158,6 +187,8 @@ class ValidationPipeline:
             input_refs=[],
             output_refs=[],
             parameters={
+                "description": f"Deterministic rule evaluation: {pass_count}/{total} rules passed",
+                "actor": "VERITY Rule Engine",
                 "rules_evaluated": total,
                 "rules_passed": pass_count,
                 "_diagnostics": {
@@ -182,12 +213,15 @@ class ValidationPipeline:
         conf_node = ActivityInstance(
             id=conf_id,
             template_id="confidence_score",
-            name="DS Combination + Final Scoring",
+            name="Evidence Combination + Final Scoring",
             compute_tier="local",
             parent_ids=[val_id],
             input_refs=[],
             output_refs=[],
-            parameters={},
+            parameters={
+                "description": "Weighted combination of all evidence sources with chain decay",
+                "actor": "VERITY Confidence Engine",
+            },
             validation=ValidationResult(
                 rules_evaluated=[], remediation_attempted=False, remediation_succeeded=False,
             ),
@@ -200,6 +234,11 @@ class ValidationPipeline:
         dag.add_node(conf_node)
         dag.add_edge(val_id, conf_id)
 
+        # Sync pipeline nodes to OSDU (interpretation, validation, confidence)
+        if interceptor._sync_adapter is not None:
+            for node in (interp_node, val_node, conf_node):
+                interceptor._fire_and_forget_sync(node)
+
         # Compute combined belief from the confidence leaf
         scores = dag.compute_combined_belief(conf_id, self._config)
 
@@ -209,11 +248,14 @@ class ValidationPipeline:
         ignorance = scores["ignorance"]
         remediation_count = scores["remediation_count"]
 
-        # Generate footer
+        # Generate footer with belief delta from previous turn
+        previous_belief = self._previous_belief.get(session_id, 0.0)
         footer_text = self._generate_footer(
             belief, plausibility, conflict_k, ignorance,
             dag.node_count, remediation_count, context,
+            previous_belief=previous_belief,
         )
+        self._previous_belief[session_id] = belief
 
         return VerityResult(
             belief=belief,
@@ -236,53 +278,44 @@ class ValidationPipeline:
         node_count: int,
         remediation_count: int,
         context: dict,
+        previous_belief: float = 0.0,
     ) -> str:
-        """Generate the VERITY footer markdown."""
+        """Generate a brief VERITY prompt directing users to the panel."""
         # Level
         if belief >= 0.70:
             level = "HIGH"
-            bar = "\u2588" * 16 + "\u2591" * 2
         elif belief >= 0.40:
             level = "MODERATE"
-            bar = "\u2588" * 9 + "\u2591" * 9
         else:
             level = "LOW"
-            filled = max(1, int(belief * 18))
-            bar = "\u2588" * filled + "\u2591" * (18 - filled)
 
-        # Conflict description
-        if conflict_k < 0.10:
-            conflict_desc = "low"
-        elif conflict_k < 0.25:
-            conflict_desc = "moderate"
+        # Belief delta from previous state
+        delta = belief - previous_belief
+        if previous_belief > 0.001 and abs(delta) > 0.001:
+            if delta > 0:
+                delta_text = f" (+{delta:.1%} from previous)"
+            else:
+                delta_text = f" ({delta:.1%} from previous)"
+        elif previous_belief < 0.001 and belief > 0.001:
+            delta_text = " (first evidence)"
         else:
-            conflict_desc = "high"
+            delta_text = ""
 
-        # Evidence summary from tool calls
-        tools = context.get("tool_calls_made", [])
-        if tools:
-            evidence = ", ".join(tools[:5])
-            if len(tools) > 5:
-                evidence += f" (+{len(tools) - 5} more)"
+        # Why check the panel
+        if belief < 0.15:
+            reason = "See what evidence is needed to build confidence."
+        elif ignorance > 0.30:
+            reason = "Additional data sources could strengthen this assessment."
+        elif conflict_k >= 0.25:
+            reason = "Evidence sources show disagreement that needs resolution."
+        elif belief >= 0.70:
+            reason = "Strong multi-source evidence supports this interpretation."
         else:
-            evidence = "no tool-backed evidence"
-
-        # Ignorance note
-        if ignorance > 0.30:
-            ignorance_note = "(significant \u2014 additional data recommended)"
-        elif ignorance > 0.15:
-            ignorance_note = "(moderate)"
-        else:
-            ignorance_note = "(low)"
+            reason = "Review the evidence chain and what could strengthen it."
 
         footer = (
-            f"\n\n--- VERITY ---\n"
-            f"Confidence: [Bel: {belief:.1%}, Pl: {plausibility:.1%}]  {bar} {level}\n"
-            f"Conflict: K = {conflict_k:.2f} ({conflict_desc})\n"
-            f"Evidence: {evidence}\n"
-            f"Ignorance: {ignorance:.1%} {ignorance_note}\n"
-            f"Chain: {node_count} activities, {remediation_count} remediated\n"
-            f"--------------\n"
+            f"\n\n**VERITY Confidence: {belief:.1%} {level}**{delta_text} \u2014 "
+            f"Check the VERITY panel for the full evidence chain. {reason}\n"
         )
 
         return footer

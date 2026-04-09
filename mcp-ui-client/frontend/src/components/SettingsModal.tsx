@@ -200,14 +200,14 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       const data = await response.json();
       if (data.connected) {
         setOsduConnectionStatus('connected');
-        setSuccess('Connected to OSDU platform');
+        setSuccess('Connected to AWS EDI platform');
       } else {
         setOsduConnectionStatus('error');
-        setError(data.message || 'OSDU connection failed');
+        setError(data.message || 'AWS EDI connection failed');
       }
     } catch (e) {
       setOsduConnectionStatus('error');
-      setError(e instanceof Error ? e.message : 'OSDU connection test failed');
+      setError(e instanceof Error ? e.message : 'AWS EDI connection test failed');
     } finally {
       setOsduTestingConnection(false);
     }
@@ -242,12 +242,12 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         setOsduAuthenticated(true);
         setOsduAuthMethod('ManualTokenProvider');
         setOsduManualToken('');
-        setSuccess('OSDU token set successfully');
+        setSuccess('AWS EDI token set successfully');
       } else {
-        setError(data.error || 'Failed to set OSDU token');
+        setError(data.error || 'Failed to set AWS EDI token');
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to set OSDU token');
+      setError(e instanceof Error ? e.message : 'Failed to set AWS EDI token');
     } finally {
       setOsduAuthLoading(false);
     }
@@ -615,7 +615,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             }}
           >
             <Database size={16} />
-            OSDU
+            AWS EDI
           </button>
           <button
             onClick={() => setActiveTab('thresholds')}
@@ -993,7 +993,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         <>
                           <AlertCircle size={18} color="#3b82f6" />
                           <span style={{ color: '#93c5fd', fontSize: '14px' }}>
-                            Authenticate to connect to OSDU platform
+                            Authenticate to connect to AWS EDI platform
                           </span>
                         </>
                       )}
@@ -1011,7 +1011,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                             type="password"
                             value={osduManualToken}
                             onChange={(e) => setOsduManualToken(e.target.value)}
-                            placeholder="Paste OSDU Bearer token here..."
+                            placeholder="Paste AWS EDI Bearer token here..."
                             style={{
                               flex: 1,
                               padding: '8px 10px',
@@ -1047,7 +1047,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   {/* OSDU Platform URL */}
                   <div>
                     <label style={{ display: 'block', color: '#9ca3af', fontSize: '13px', marginBottom: '6px' }}>
-                      OSDU Platform URL
+                      AWS EDI Platform URL
                     </label>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <input
@@ -1103,7 +1103,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         }}
                       >
                         {osduConnectionStatus === 'connected' ? (
-                          <><Check size={14} /> Connected to OSDU</>
+                          <><Check size={14} /> Connected to AWS EDI</>
                         ) : (
                           <><AlertCircle size={14} /> Connection failed</>
                         )}
@@ -1179,7 +1179,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       }}
                     />
                     <p style={{ color: '#6b7280', fontSize: '12px', marginTop: '6px' }}>
-                      OSDU data partition (e.g., opendes, osdu). Used for all API calls.
+                      AWS EDI data partition (e.g., opendes). Used for all API calls.
                     </p>
                   </div>
 
@@ -1198,14 +1198,14 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                         API Cache
                       </span>
                       <p style={{ color: '#6b7280', fontSize: '12px', margin: '4px 0 0' }}>
-                        Cached OSDU responses (60s TTL). Clear to force fresh data.
+                        Cached AWS EDI responses (60s TTL). Clear to force fresh data.
                       </p>
                     </div>
                     <button
                       onClick={async () => {
                         try {
                           const resp = await fetch(`${API_BASE}/api/settings/osdu/clear-cache`, { method: 'POST' });
-                          if (resp.ok) setSuccess('OSDU cache cleared');
+                          if (resp.ok) setSuccess('AWS EDI cache cleared');
                         } catch (e) {
                           setError('Failed to clear cache');
                         }
@@ -1226,6 +1226,61 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     >
                       <RefreshCw size={14} />
                       Clear Cache
+                    </button>
+                  </div>
+
+                  {/* Hard Reset */}
+                  <div style={{
+                    padding: '12px 16px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    borderRadius: '8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}>
+                    <div>
+                      <span style={{ color: '#cedfe7', fontSize: '14px', fontWeight: 500 }}>
+                        Hard Reset
+                      </span>
+                      <p style={{ color: '#6b7280', fontSize: '12px', margin: '4px 0 0' }}>
+                        Force new token, clear all caches, reconfigure MCP server.
+                      </p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        try {
+                          setSuccess('');
+                          setError('');
+                          const resp = await fetch(`${API_BASE}/api/settings/osdu/hard-reset`, { method: 'POST' });
+                          const data = await resp.json();
+                          if (data.success) {
+                            setSuccess(data.message);
+                            checkOsduAuthStatus();
+                          } else {
+                            setError(data.message || 'Hard reset failed');
+                          }
+                        } catch (e) {
+                          setError('Hard reset failed — check backend logs');
+                        }
+                      }}
+                      style={{
+                        padding: '8px 16px',
+                        backgroundColor: '#dc2626',
+                        border: 'none',
+                        borderRadius: '6px',
+                        color: '#fff',
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontWeight: 500,
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      Hard Reset
                     </button>
                   </div>
                 </div>

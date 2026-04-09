@@ -17,3 +17,4 @@ export { SettingsModal } from './SettingsModal';
 export { LineagePanel } from './LineagePanel';
 export { OSDUActivityTab } from './OSDUActivityTab';
 export { ThresholdPanel } from './ThresholdPanel';
+export { ConversationSidebar } from './ConversationSidebar';

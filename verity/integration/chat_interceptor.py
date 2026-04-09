@@ -51,7 +51,7 @@ _TOOL_TEMPLATE_MAP: Dict[str, str] = {
     "extract_crossline_image": "seismic_extraction",
     "extract_timeslice_image": "seismic_extraction",
     "extract_volume_subset": "seismic_extraction",
-    "extract_window": "seismic_extraction",
+    "extract_window": "amplitude_analysis",
     "extract_trace_at_well": "seismic_extraction",
     # Agent-based extraction
     "agent_start_extraction": "metadata_query",  # starts async job, no seismic data
@@ -92,9 +92,9 @@ _TOOL_TEMPLATE_MAP: Dict[str, str] = {
     "get_formation_tops": "formation_pick",
     "compute_well_tie": "well_seismic_tie",
     "osdu_list_wells": "metadata_query",
-    "osdu_get_well_info": "log_extraction",
+    "osdu_get_well_info": "metadata_query",       # returns well metadata (name, location, tops), not log curves
     "osdu_get_well_logs": "log_extraction",
-    "osdu_get_well_checkshots": "log_extraction",
+    "osdu_get_well_checkshots": "metadata_query",  # checkshot table is metadata, not a log curve
     # Agent control (no evidence — passthrough)
     "agent_get_status": "metadata_query",
     "agent_pause": "metadata_query",
@@ -107,6 +107,135 @@ _WELL_TOOLS = {
     "extract_trace_at_well", "osdu_get_well_info", "osdu_get_well_logs",
     "osdu_get_well_checkshots", "osdu_list_wells",
 }
+
+
+# ---------------------------------------------------------------------------
+# Provenance: description, actor, data references
+# ---------------------------------------------------------------------------
+
+def _build_description(tool_name: str, tool_input: dict, tool_result: Any) -> str:
+    """Generate a specific human-readable description of what this activity did."""
+    survey = tool_input.get("survey_id", "")
+    well = tool_input.get("well_name", "")
+
+    if tool_name == "extract_window":
+        il = tool_input.get("inline_range", [])
+        xl = tool_input.get("crossline_range", [])
+        sr = tool_input.get("sample_range", [])
+        parts = []
+        if il:
+            parts.append(f"IL {il[0]}-{il[1]}")
+        if xl:
+            parts.append(f"XL {xl[0]}-{xl[1]}")
+        if sr:
+            parts.append(f"samples {sr[0]}-{sr[1]}")
+        window = ", ".join(parts)
+        return f"Extracted amplitude window ({window}) from {survey}" if survey else f"Extracted amplitude window ({window})"
+
+    if tool_name == "compute_snr":
+        sig_il = tool_input.get("signal_inline_range", [])
+        noise_sr = tool_input.get("noise_sample_range", [])
+        sig_desc = f"IL {sig_il[0]}-{sig_il[1]}" if sig_il else "signal window"
+        noise_desc = f"samples {noise_sr[0]}-{noise_sr[1]}" if noise_sr else "auto-picked noise"
+        return f"Computed SNR: {sig_desc} vs {noise_desc} on {survey}" if survey else f"Computed SNR: {sig_desc} vs {noise_desc}"
+
+    if tool_name == "extract_trace_at_well":
+        return f"Extracted seismic trace at well {well} from {survey}" if survey and well else f"Extracted seismic trace at well location"
+
+    if tool_name in ("osdu_get_well_info",):
+        return f"Retrieved well metadata and formation tops for {well}" if well else "Retrieved well metadata"
+
+    if tool_name in ("osdu_get_well_logs",):
+        curves = tool_input.get("curves", [])
+        curve_str = ", ".join(curves) if curves else "all curves"
+        return f"Retrieved well log curves ({curve_str}) for {well}" if well else f"Retrieved well log curves ({curve_str})"
+
+    if tool_name in ("osdu_search_surveys",):
+        name_filter = tool_input.get("name_filter", "")
+        return f'Searched OSDU for surveys matching "{name_filter}"' if name_filter else "Searched OSDU for seismic surveys"
+
+    if tool_name == "compute_coherence":
+        return f"Computed trace coherence on {survey}" if survey else "Computed trace coherence"
+
+    if tool_name == "compute_well_tie":
+        return f"Performed well-seismic tie for {well} on {survey}" if well and survey else "Performed well-seismic tie"
+
+    if tool_name in ("get_inline", "extract_inline", "extract_inline_image"):
+        il_num = tool_input.get("inline_number", tool_input.get("inline", ""))
+        return f"Extracted inline {il_num} from {survey}" if survey else f"Extracted inline {il_num}"
+
+    if tool_name in ("get_crossline", "extract_crossline", "extract_crossline_image"):
+        xl_num = tool_input.get("crossline_number", tool_input.get("crossline", ""))
+        return f"Extracted crossline {xl_num} from {survey}" if survey else f"Extracted crossline {xl_num}"
+
+    # Generic fallback
+    return f"{tool_name}({', '.join(f'{k}={v}' for k, v in list(tool_input.items())[:3])})"
+
+
+def _resolve_actor(tool_name: str, template_id: str) -> str:
+    """Determine the actor for this activity."""
+    if template_id in ("interpretation", "remediation"):
+        return "Claude (AI Interpretation)"
+    if template_id in ("validation", "confidence_score"):
+        return "VERITY Rule Engine"
+    if template_id == "metadata_query":
+        return f"MCP:{tool_name}"
+    return f"MCP:{tool_name}"
+
+
+def _build_input_refs(tool_name: str, tool_input: dict) -> List[DataRef]:
+    """Build structured input DataRefs from tool input arguments."""
+    refs: List[DataRef] = []
+    survey = tool_input.get("survey_id")
+    well = tool_input.get("well_name")
+
+    if survey:
+        refs.append(DataRef(ref_type="survey", uri=str(survey), parameters={}))
+    if well:
+        refs.append(DataRef(ref_type="well_log", uri=str(well), parameters={}))
+
+    # Curve-specific refs
+    curves = tool_input.get("curves", [])
+    if curves:
+        refs[-1] = DataRef(ref_type="well_log", uri=str(well or ""), parameters={"curves": curves}) if refs else DataRef(ref_type="well_log", uri="", parameters={"curves": curves})
+
+    return refs
+
+
+def _build_output_refs(tool_name: str, template_id: str, stats: dict) -> List[DataRef]:
+    """Build structured output DataRefs from extracted stats."""
+    refs: List[DataRef] = []
+
+    if template_id == "snr_computation" and "snr_db" in stats:
+        refs.append(DataRef(ref_type="statistics", uri="computed:snr",
+                           parameters={"snr_db": stats["snr_db"]}))
+    elif template_id == "amplitude_analysis" and "contrast_ratio" in stats:
+        refs.append(DataRef(ref_type="statistics", uri="computed:amplitude_contrast",
+                           parameters={"contrast_ratio": stats["contrast_ratio"]}))
+    elif template_id == "seismic_extraction":
+        p = {}
+        if "dynamic_range_db" in stats:
+            p["dynamic_range_db"] = stats["dynamic_range_db"]
+        if "null_trace_ratio" in stats:
+            p["null_trace_ratio"] = stats["null_trace_ratio"]
+        if p:
+            refs.append(DataRef(ref_type="statistics", uri="computed:extraction_quality", parameters=p))
+    elif template_id == "log_extraction":
+        p = {}
+        for k in ("null_ratio", "value_range", "sampling_interval"):
+            if k in stats:
+                p[k] = stats[k]
+        if p:
+            refs.append(DataRef(ref_type="statistics", uri="computed:log_quality", parameters=p))
+    elif template_id == "well_seismic_tie":
+        p = {}
+        for k in ("correlation_coefficient", "time_shift_ms"):
+            if k in stats:
+                p[k] = stats[k]
+        if p:
+            refs.append(DataRef(ref_type="statistics", uri="computed:well_tie", parameters=p))
+
+    return refs
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +289,7 @@ def _extract_stats(tool_result: Any) -> dict:
     # Check nested locations for seismic stats
     for source in [
         tool_result.get("statistics", {}),
+        tool_result.get("window_stats", {}),
         tool_result.get("data_summary", {}),
         tool_result.get("_seismic_cop_validation", {}),
         tool_result,
@@ -224,9 +354,9 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             diag["steps"] = [
                 f"data_quality = 1.0 - {nr:.4f} = {data_quality:.4f}",
                 f"signal_quality = {sq} ({label})",
-                f"m(H) = {data_quality:.4f} x {sq} x {cfg.belief_cap} = {data_quality * sq * cfg.belief_cap:.4f}",
+                f"Support = {data_quality:.4f} x {sq} x {cfg.belief_cap} = {data_quality * sq * cfg.belief_cap:.4f}",
             ]
-            diag["result"] = f"m(H)={data_quality * sq * cfg.belief_cap:.3f}"
+            diag["result"] = f"Support={data_quality * sq * cfg.belief_cap:.3f}"
             if "amplitude_range" in stats:
                 diag["inputs"]["amplitude_range"] = stats["amplitude_range"]
 
@@ -237,13 +367,13 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             cr = float(cr)
             diag["inputs"] = {"contrast_ratio": round(cr, 3)}
             if cr >= cfg.sigma_strong:
-                diag["result"] = f"strong anomaly (>= {cfg.sigma_strong}sigma) -> m(H)=0.60"
+                diag["result"] = f"strong anomaly (>= {cfg.sigma_strong}sigma) -> Support=0.60"
             elif cr >= cfg.sigma_notable:
-                diag["result"] = f"notable anomaly (>= {cfg.sigma_notable}sigma) -> m(H)=0.45"
+                diag["result"] = f"notable anomaly (>= {cfg.sigma_notable}sigma) -> Support=0.45"
             elif cr >= cfg.sigma_marginal:
-                diag["result"] = f"marginal anomaly (>= {cfg.sigma_marginal}sigma) -> m(H)=0.30"
+                diag["result"] = f"marginal anomaly (>= {cfg.sigma_marginal}sigma) -> Support=0.30"
             else:
-                diag["result"] = f"weak anomaly (< {cfg.sigma_marginal}sigma) -> m(H)=0.15"
+                diag["result"] = f"weak anomaly (< {cfg.sigma_marginal}sigma) -> Support=0.15"
 
     elif template_id == "snr_computation":
         snr = stats.get("snr_db")
@@ -252,13 +382,13 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             snr = float(snr)
             diag["inputs"] = {"snr_db": round(snr, 1)}
             if snr >= cfg.excellent_db:
-                diag["result"] = f"excellent SNR (>= {cfg.excellent_db} dB) -> m(H)=0.70"
+                diag["result"] = f"excellent SNR (>= {cfg.excellent_db} dB) -> Support=0.70"
             elif snr >= cfg.good_db:
-                diag["result"] = f"good SNR (>= {cfg.good_db} dB) -> m(H)=0.55"
+                diag["result"] = f"good SNR (>= {cfg.good_db} dB) -> Support=0.55"
             elif snr >= cfg.marginal_db:
-                diag["result"] = f"marginal SNR (>= {cfg.marginal_db} dB) -> m(H)=0.35"
+                diag["result"] = f"marginal SNR (>= {cfg.marginal_db} dB) -> Support=0.35"
             else:
-                diag["result"] = f"poor SNR (< {cfg.marginal_db} dB) -> m(H)=0.15"
+                diag["result"] = f"poor SNR (< {cfg.marginal_db} dB) -> Support=0.15"
 
     elif template_id == "coherence_check":
         cd = stats.get("coherence_drop")
@@ -275,13 +405,13 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             bw, df = float(bw), float(df)
             diag["inputs"] = {"spectral_bandwidth_hz": round(bw, 1), "dominant_frequency_hz": round(df, 1)}
             if bw >= cfg.bandwidth_excellent_hz:
-                diag["result"] = f"excellent bandwidth (>= {cfg.bandwidth_excellent_hz} Hz) -> m(H)=0.60"
+                diag["result"] = f"excellent bandwidth (>= {cfg.bandwidth_excellent_hz} Hz) -> Support=0.60"
             elif bw >= cfg.bandwidth_good_hz:
-                diag["result"] = f"good bandwidth (>= {cfg.bandwidth_good_hz} Hz) -> m(H)=0.45"
+                diag["result"] = f"good bandwidth (>= {cfg.bandwidth_good_hz} Hz) -> Support=0.45"
             elif bw >= cfg.bandwidth_fair_hz:
-                diag["result"] = f"fair bandwidth (>= {cfg.bandwidth_fair_hz} Hz) -> m(H)=0.30"
+                diag["result"] = f"fair bandwidth (>= {cfg.bandwidth_fair_hz} Hz) -> Support=0.30"
             else:
-                diag["result"] = f"poor bandwidth (< {cfg.bandwidth_fair_hz} Hz) -> m(H)=0.15"
+                diag["result"] = f"poor bandwidth (< {cfg.bandwidth_fair_hz} Hz) -> Support=0.15"
 
     elif template_id == "rms_amplitude":
         dr = stats.get("rms_dynamic_range_db")
@@ -303,11 +433,11 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             cfg = config.instantaneous
             diag["inputs"] = {"phase_stability": round(float(ps), 3), "frequency_bandwidth_hz": round(float(fbw), 1)}
             if float(ps) >= cfg.phase_stability_strong:
-                diag["result"] = f"high phase stability (>= {cfg.phase_stability_strong}) -> m(H)=0.55"
+                diag["result"] = f"high phase stability (>= {cfg.phase_stability_strong}) -> Support=0.55"
             elif float(ps) >= cfg.phase_stability_moderate:
-                diag["result"] = f"moderate phase stability (>= {cfg.phase_stability_moderate}) -> m(H)=0.35"
+                diag["result"] = f"moderate phase stability (>= {cfg.phase_stability_moderate}) -> Support=0.35"
             else:
-                diag["result"] = f"low phase stability (< {cfg.phase_stability_moderate}) -> m(H)=0.15"
+                diag["result"] = f"low phase stability (< {cfg.phase_stability_moderate}) -> Support=0.15"
 
     elif template_id == "log_extraction":
         nr = stats.get("null_ratio")
@@ -472,17 +602,25 @@ class ChatInterceptor:
         # Build ActivityInstance
         node_id = str(uuid.uuid4())
 
+        # Provenance: what, who, inputs/outputs
+        description = _build_description(tool_name, tool_input, tool_result)
+        actor = _resolve_actor(tool_name, template_id)
+        input_refs = _build_input_refs(tool_name, tool_input)
+        output_refs = _build_output_refs(tool_name, template_id, stats)
+
         ai = ActivityInstance(
             id=node_id,
             template_id=template_id,
             name=f"{template.name} ({tool_name})",
             compute_tier=template.compute_tier,
             parent_ids=parent_ids,
-            input_refs=[],
-            output_refs=[],
+            input_refs=input_refs,
+            output_refs=output_refs,
             parameters={
                 "tool_name": tool_name,
                 "tool_input": tool_input,
+                "description": description,
+                "actor": actor,
                 "_diagnostics": diagnostics,
                 "_extracted_stats": {k: v for k, v in stats.items()
                                      if k in ("dynamic_range_db", "null_trace_ratio", "snr_db",
@@ -528,7 +666,85 @@ class ChatInterceptor:
             well_id = tool_input.get("well_id", tool_name)
             self._well_refs[session_id].append(well_id)
 
+        # RC5: When osdu_get_well_info returns formation tops, create a
+        # secondary formation_pick node. The picks exist in OSDU but
+        # haven't been cross-referenced with log curves in this session,
+        # so num_confirming_curves=0 (honest minimal belief).
+        if tool_name == "osdu_get_well_info":
+            normalized = _normalize_tool_result(tool_result)
+            tops = normalized.get("formation_tops", []) if isinstance(normalized, dict) else []
+            if tops and len(tops) > 0:
+                self._create_formation_pick_node(
+                    session_id, node_id, survey_id, len(tops),
+                )
+
         return ai
+
+    def _create_formation_pick_node(
+        self,
+        session_id: str,
+        parent_id: str,
+        survey_id: Optional[str],
+        num_tops: int,
+    ) -> None:
+        """Create a formation_pick node from osdu_get_well_info formation tops."""
+        from verity.core.mass_functions import formation_top_mass
+
+        pick_template = get_template("formation_pick")
+        # num_confirming_curves=0: picks from OSDU, not yet confirmed
+        # against log curves in this session.
+        mass = formation_top_mass(num_confirming_curves=0, pick_method="auto")
+
+        fp_id = str(uuid.uuid4())
+        fp_node = ActivityInstance(
+            id=fp_id,
+            template_id="formation_pick",
+            name=f"Formation Top Identification (osdu_get_well_info, {num_tops} tops)",
+            compute_tier=pick_template.compute_tier,
+            parent_ids=[parent_id],
+            input_refs=[],
+            output_refs=[DataRef(ref_type="formation_top", uri="osdu:marker_set",
+                                parameters={"num_tops": num_tops})],
+            parameters={
+                "tool_name": "osdu_get_well_info",
+                "description": f"Identified {num_tops} formation tops from OSDU well marker set (not yet confirmed against log curves)",
+                "actor": "MCP:osdu_get_well_info",
+                "num_tops": num_tops,
+                "_diagnostics": {
+                    "template": "formation_pick",
+                    "inputs": {
+                        "num_confirming_curves": 0,
+                        "pick_method": "auto",
+                        "num_tops_from_osdu": num_tops,
+                    },
+                    "steps": [
+                        f"{num_tops} formation tops from OSDU marker set",
+                        "No log curve confirmation yet (num_confirming_curves=0)",
+                        "Auto picks from OSDU (method_factor=0.9)",
+                    ],
+                    "result": f"Support={mass.m_h:.3f}, Doubt={mass.m_not_h:.3f}, Uncertainty={mass.m_theta:.3f}",
+                },
+                "_extracted_stats": {
+                    "num_confirming_curves": 0,
+                    "pick_method": "auto",
+                },
+            },
+            validation=_EMPTY_VALIDATION,
+            mass=mass,
+            timestamp_start=datetime.now(UTC),
+            session_id=session_id,
+            evidence_group=pick_template.evidence_group,
+            status="completed",
+        )
+
+        dag = self._ensure_dag(session_id)
+        dag.add_node(fp_node)
+        dag.add_edge(parent_id, fp_id)
+        self._track_node(session_id, fp_id, "formation_pick", survey_id, mass)
+
+        if self._store is not None:
+            self._store.save_node(fp_node)
+            self._store.save_edge(parent_id, fp_id, session_id)
 
     def get_dag(self, session_id: str) -> ActivityDAG:
         """Return the current DAG for a session (creates empty if missing)."""

@@ -245,3 +245,62 @@ async def get_osdu_cache_stats() -> Dict[str, Any]:
     if not client:
         return {"hits": 0, "misses": 0, "size": 0, "message": "Client not configured"}
     return client.cache_stats()
+
+
+# =============================================================================
+# Hard Reset
+# =============================================================================
+
+@router.post("/hard-reset")
+async def osdu_hard_reset() -> Dict[str, Any]:
+    """
+    POST /api/settings/osdu/hard-reset — force token refresh, clear all caches,
+    and reconfigure the MCP server with fresh credentials.
+
+    Use this when SDMS calls fail due to stale tokens or cached VDS handles.
+    """
+    from ..osdu_auth import get_token_provider
+    from ..osdu_client import get_osdu_client
+    from ..mcp_client import get_mcp_client
+
+    provider = get_token_provider()
+    if not provider:
+        return {"success": False, "message": "No OSDU token provider configured"}
+
+    # 1. Force a fresh token from Azure AD
+    try:
+        new_token = await provider.refresh()
+    except Exception as e:
+        return {"success": False, "message": f"Token refresh failed: {e}"}
+
+    # 2. Reinitialize the OSDU REST client with the fresh provider
+    _initialize_osdu_client()
+
+    # 3. Clear the OSDU search cache
+    client = get_osdu_client()
+    if client:
+        client.clear_cache()
+
+    # 4. Reconfigure the MCP server with fresh token + credentials
+    #    This also causes the MCP SyncTokenProvider to be recreated,
+    #    and the VDS handle cache TTL will evict stale handles on next access.
+    store = _get_store()
+    profile = store.get_osdu_active_profile()
+    if profile and profile.has_credentials:
+        try:
+            mcp = await get_mcp_client()
+            if mcp and mcp.is_connected:
+                await mcp.call_tool("configure_cloud_access", {
+                    "osdu_url": profile.url,
+                    "osdu_token": new_token,
+                    "osdu_client_id": profile.client_id,
+                    "osdu_client_secret": profile.client_secret,
+                    "osdu_tenant_id": profile.tenant_id,
+                })
+                logger.info("Hard reset: MCP server reconfigured with fresh token")
+        except Exception as e:
+            logger.warning(f"Hard reset: MCP reconfiguration failed: {e}")
+            return {"success": True, "message": f"Token refreshed, but MCP reconfiguration failed: {e}"}
+
+    logger.info("Hard reset: token refreshed, caches cleared, MCP reconfigured")
+    return {"success": True, "message": "Token refreshed, caches cleared, MCP server reconfigured"}

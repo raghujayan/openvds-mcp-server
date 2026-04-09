@@ -1,0 +1,26 @@
+{
+  "timestamp": "2026-03-21T18:53:15.998663",
+  "status": "completed",
+  "created_count": 2,
+  "record_ids": [
+    "opendes:survey:1",
+    "opendes:work-product-component--SeismicTraceData:volve3d",
+    "opendes:survey:1",
+    "opendes:work-product-component--SeismicTraceData:troll"
+  ],
+  "details": [
+    {
+      "name": "Volve3D",
+      "subproject": "demo",
+      "survey_id": "opendes:survey:1",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:volve3d"
+    },
+    {
+      "name": "Troll",
+      "subproject": "demo",
+      "survey_id": "opendes:survey:1",
+      "trace_data_id": "opendes:work-product-component--SeismicTraceData:troll"
+    }
+  ],
+  "finalized_at": "2026-03-21T18:53:15.999446"
+}

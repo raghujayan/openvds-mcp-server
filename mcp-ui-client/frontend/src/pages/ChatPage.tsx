@@ -4,8 +4,9 @@ import remarkGfm from 'remark-gfm';
 import { Box, Map, Zap, Settings, Database, HardDrive, Layers, Shield } from 'lucide-react';
 import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal } from '../components';
+import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal, ConversationSidebar } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
+import { getConversation } from '../services/conversationService';
 
 import { VisualizationPanel } from '../components/VisualizationPanel';
 import { MapPanel } from '../components/MapPanel';
@@ -22,6 +23,10 @@ type RightPanelView = 'none' | '3d' | 'map' | 'scaleout' | 'lineage';
 const API_BASE = 'http://localhost:8000';
 
 export default function ChatPage() {
+  // Conversation state
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [dataSourceMode, setDataSourceMode] = useState<'osdu' | 'local' | 'mixed'>(() => {
     return (localStorage.getItem('geoagent_data_source_mode') as 'osdu' | 'local' | 'mixed') || 'osdu';
@@ -39,6 +44,7 @@ export default function ChatPage() {
   const [responseStartTime, setResponseStartTime] = useState<number | null>(null);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [isStatusPanelOpen, setIsStatusPanelOpen] = useState(false);
+  const [llmStatus, setLlmStatus] = useState<'green' | 'amber' | 'red' | 'unknown'>('unknown');
   const [isVizPanelOpen, setIsVizPanelOpen] = useState(false);
   const [isMapPanelOpen, setIsMapPanelOpen] = useState(false);
   const [isScaleOutPanelOpen, setIsScaleOutPanelOpen] = useState(false);
@@ -66,6 +72,44 @@ export default function ChatPage() {
   const sliceExtractionAbortController = useRef<AbortController | null>(null);
   const sliceExtractionTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSlicesRef = useRef<SliceData[]>([]); // Keep ref in sync with state
+
+  // Load conversation messages when switching conversations
+  const handleSelectConversation = async (convId: string) => {
+    if (convId === activeConversationId) return;
+    setActiveConversationId(convId);
+    setMessages([]);
+    setCurrentResponse('');
+    setToolCalls([]);
+    setActiveSlices([]);
+    try {
+      const detail = await getConversation(convId);
+      const loadedMessages: Message[] = detail.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        timestamp: new Date(m.created_at),
+        model: m.model,
+      }));
+      setMessages(loadedMessages);
+    } catch (err) {
+      console.error('Failed to load conversation:', err);
+    }
+  };
+
+  const handleNewConversation = (convId: string) => {
+    setActiveConversationId(convId);
+    setMessages([]);
+    setCurrentResponse('');
+    setToolCalls([]);
+    setActiveSlices([]);
+  };
+
+  const handleDeleteConversation = (convId: string) => {
+    if (convId === activeConversationId) {
+      setActiveConversationId(null);
+      setMessages([]);
+    }
+  };
 
   // Process messages to extract 3D slices
   // CRITICAL: This useEffect should NOT run if we have interactive slices and messages haven't changed
@@ -994,6 +1038,22 @@ export default function ChatPage() {
     };
   }, [isLoading, responseStartTime]);
 
+  // Poll LLM status every 10 seconds
+  useEffect(() => {
+    const checkLlm = async () => {
+      try {
+        const resp = await fetch('http://localhost:8000/api/chat/health');
+        const data = await resp.json();
+        setLlmStatus(data.llm_status || (data.status === 'healthy' ? 'green' : 'red'));
+      } catch {
+        setLlmStatus('red');
+      }
+    };
+    checkLlm();
+    const interval = setInterval(checkLlm, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
 
@@ -1053,6 +1113,10 @@ export default function ChatPage() {
 
       await sendMessage(apiMessages, (event) => {
         // Received event (silent)
+        // Update conversationId from done event if auto-created
+        if (event.event === 'done' && event.data?.conversation_id && !activeConversationId) {
+          setActiveConversationId(event.data.conversation_id);
+        }
 
         // Parse nested claude_event if present
         if (event.event === 'claude_event' && event.data) {
@@ -1106,6 +1170,10 @@ export default function ChatPage() {
 
             setMessages((prev) => [...prev, assistantMessage]);
             setCurrentResponse('');
+
+            // Auto-open VERITY panel after each response
+            setIsLineagePanelOpen(true);
+            setRightPanelView('lineage');
           }
         }
 
@@ -1188,7 +1256,7 @@ export default function ChatPage() {
           // Done event (silent)
           setIsLoading(false);
         }
-      });
+      }, { conversationId: activeConversationId || undefined });
 
       // sendMessage completed (silent)
     } catch (error) {
@@ -1480,6 +1548,27 @@ export default function ChatPage() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            {/* Sidebar toggle */}
+            <button
+              onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+              style={{
+                padding: '6px 8px',
+                background: 'none',
+                border: '1px solid rgba(255, 255, 255, 0.15)',
+                borderRadius: '6px',
+                color: '#9ca3af',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                fontSize: '18px',
+                transition: 'all 0.2s',
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = '#cedfe7'; e.currentTarget.style.borderColor = '#cedfe7'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = '#9ca3af'; e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.15)'; }}
+              title={isSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+            >
+              {isSidebarOpen ? '\u2630' : '\u2630'}
+            </button>
             <img
               src="/datahub-logo.png"
               alt="Bluware DataHub"
@@ -1491,7 +1580,21 @@ export default function ChatPage() {
               }}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <h1 style={{ color: '#cedfe7', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>Bluware GeoAgent</h1>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <h1 style={{ color: '#cedfe7', fontSize: '24px', fontWeight: 'bold', margin: 0 }}>Bluware GeoAgent</h1>
+                <span
+                  title={llmStatus === 'green' ? 'Claude API operational' : llmStatus === 'amber' ? 'Claude API error (billing/rate limit)' : llmStatus === 'red' ? 'Claude API unreachable' : 'Checking...'}
+                  style={{
+                    width: '10px',
+                    height: '10px',
+                    borderRadius: '50%',
+                    backgroundColor: llmStatus === 'green' ? '#22c55e' : llmStatus === 'amber' ? '#f59e0b' : llmStatus === 'red' ? '#ef4444' : '#6b7280',
+                    boxShadow: llmStatus === 'green' ? '0 0 6px #22c55e' : llmStatus === 'amber' ? '0 0 6px #f59e0b' : llmStatus === 'red' ? '0 0 6px #ef4444' : 'none',
+                    display: 'inline-block',
+                    flexShrink: 0,
+                  }}
+                />
+              </div>
               <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Agentic AI for subsurface data.</p>
             </div>
           </div>
@@ -1543,7 +1646,7 @@ export default function ChatPage() {
                       }}
                     >
                       {mode === 'osdu' ? <Database size={14} /> : mode === 'local' ? <HardDrive size={14} /> : <Layers size={14} />}
-                      {mode === 'osdu' ? 'OSDU' : mode === 'local' ? 'Local' : 'Mixed'}
+                      {mode === 'osdu' ? 'AWS EDI' : mode === 'local' ? 'Local' : 'Mixed'}
                       {mode === dataSourceMode && ' ✓'}
                     </button>
                   ))}
@@ -1770,6 +1873,18 @@ export default function ChatPage() {
           </div>
         </header>
 
+        {/* Content area: sidebar + chat */}
+        <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+          <ConversationSidebar
+            isOpen={isSidebarOpen}
+            activeConversationId={activeConversationId}
+            onSelectConversation={handleSelectConversation}
+            onNewConversation={handleNewConversation}
+            onDeleteConversation={handleDeleteConversation}
+          />
+
+          {/* Chat content column */}
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
         {/* Messages */}
         <div
           ref={scrollContainerRef}
@@ -1782,14 +1897,33 @@ export default function ChatPage() {
             transition: 'margin-right 0.3s ease'
           }}>
           <div style={{ maxWidth: '896px', margin: '0 auto' }}>
-            {messages.map((message) => (
+            {messages.map((message) => {
+              const copyMessageAsMarkdown = () => {
+                const textParts = (message.content || [])
+                  .filter((b: any) => b.type === 'text')
+                  .map((b: any) => b.text || '')
+                  .join('\n\n');
+                const prefix = message.role === 'user' ? '**User:**\n' : '**Assistant:**\n';
+                navigator.clipboard.writeText(prefix + textParts);
+              };
+              return (
               <div
                 key={message.id}
                 id={`msg-${message.id}`}
+                className="message-container"
                 style={{
                   display: 'flex',
                   justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start',
-                  marginBottom: '16px'
+                  marginBottom: '16px',
+                  position: 'relative',
+                }}
+                onMouseEnter={(e) => {
+                  const btn = e.currentTarget.querySelector('.copy-msg-btn') as HTMLElement;
+                  if (btn) btn.style.opacity = '1';
+                }}
+                onMouseLeave={(e) => {
+                  const btn = e.currentTarget.querySelector('.copy-msg-btn') as HTMLElement;
+                  if (btn) btn.style.opacity = '0';
                 }}
               >
                 <div
@@ -1797,6 +1931,7 @@ export default function ChatPage() {
                     maxWidth: '768px',
                     borderRadius: '8px',
                     padding: '12px 16px',
+                    position: 'relative',
                     ...(message.role === 'user'
                       ? {
                         backgroundColor: '#1976d2',
@@ -1809,6 +1944,21 @@ export default function ChatPage() {
                       })
                   }}
                 >
+                  {/* Copy button — appears on hover */}
+                  <button
+                    className="copy-msg-btn"
+                    onClick={(e) => { e.stopPropagation(); copyMessageAsMarkdown(); }}
+                    title="Copy as markdown"
+                    style={{
+                      position: 'absolute', top: '6px', right: '6px',
+                      padding: '4px 6px', borderRadius: '4px', border: 'none',
+                      backgroundColor: 'rgba(0,0,0,0.3)', color: '#9ca3af',
+                      cursor: 'pointer', fontSize: '11px', opacity: 0,
+                      transition: 'opacity 0.15s',
+                    }}
+                  >
+                    Copy
+                  </button>
                   {renderContent(message.content)}
                   {message.usage && (
                     <div style={{
@@ -1831,7 +1981,8 @@ export default function ChatPage() {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {/* Enhanced loading indicator with tool execution details */}
             {isLoading && !currentResponse && (
@@ -1989,6 +2140,8 @@ export default function ChatPage() {
             </div>
           </div>
         </div>
+          </div>{/* End chat content column */}
+        </div>{/* End content area: sidebar + chat */}
 
         {/* System Status Panel */}
         <SystemStatusPanel
@@ -2078,7 +2231,7 @@ export default function ChatPage() {
             setRightPanelView('none');
           }}
           panelWidth={rightPanelWidth}
-          conversationId="default"
+          conversationId={activeConversationId || "default"}
         />
       </div>
     </>

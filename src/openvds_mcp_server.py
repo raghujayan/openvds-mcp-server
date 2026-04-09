@@ -2781,6 +2781,20 @@ Returns both the raw trace data and a PNG visualization.""",
                                 correlations=correlations or None,
                             )
 
+                            # 6b. Compute VERITY quality stats from trace buffer.
+                            # Reshape 1D trace to 2D (1 trace × N samples) for
+                            # _compute_extraction_stats which expects a 2D buffer.
+                            trace_quality_stats = {}
+                            try:
+                                trace_2d = trace_amp.reshape(1, -1)
+                                trace_quality_stats = self.vds_client._compute_extraction_stats(
+                                    trace_2d, no_value=None, trace_axis=1
+                                )
+                                logger.info(f"Trace quality stats: DR={trace_quality_stats.get('dynamic_range_db')} dB, "
+                                           f"null_ratio={trace_quality_stats.get('null_trace_ratio')}")
+                            except Exception as qs_err:
+                                logger.warning(f"Trace quality stats computation failed: {qs_err}")
+
                             # Build metadata
                             metadata = {
                                 "survey_id": survey_id,
@@ -2799,6 +2813,7 @@ Returns both the raw trace data and a PNG visualization.""",
                                     "inline_actual": trace_result["inline_actual"],
                                     "crossline_actual": trace_result["crossline_actual"],
                                 },
+                                "statistics": trace_quality_stats,
                                 "log_curves_included": list(log_curves_data.keys()),
                                 "formation_tops_count": len(formation_tops),
                                 "correlations": correlations,

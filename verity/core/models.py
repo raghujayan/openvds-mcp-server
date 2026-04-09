@@ -189,6 +189,12 @@ class InstantaneousThresholds:
 
 @dataclass
 class InterpretationThresholds:
+    # Interpretation is a validation gate, not an evidence source.
+    # It produces disbelief (m_not_h) when validation fails,
+    # and is transparent (passthrough) when validation passes.
+    max_disbelief: float = 0.50              # m(¬H) when all rules fail
+    remediation_disbelief_boost: float = 0.10  # additional m(¬H) for remediated responses
+    # Legacy fields for backward compatibility with serialized configs
     base_cap: float = 0.5
     remediation_penalty: float = 0.85
 
