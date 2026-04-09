@@ -19,9 +19,12 @@ from .base import BaseComputeAgent
 from .coherence_agent import CoherenceComputeAgent
 from .formation_top_agent import FormationTopAgent
 from .global_sampler import GlobalSamplerAgent
+from .instantaneous_agent import InstantaneousAgent
 from .lateral_continuity_agent import LateralContinuityAgent
 from .outlier_detector import OutlierDetectorAgent
+from .rms_amplitude_agent import RMSAmplitudeAgent
 from .snr_agent import SNRComputeAgent
+from .spectral_decomp_agent import SpectralDecompAgent
 from .well_tie_agent import WellTieAgent
 from .window_extractor import WindowExtractorAgent
 
@@ -30,9 +33,12 @@ __all__ = [
     'CoherenceComputeAgent',
     'FormationTopAgent',
     'GlobalSamplerAgent',
+    'InstantaneousAgent',
     'LateralContinuityAgent',
     'OutlierDetectorAgent',
+    'RMSAmplitudeAgent',
     'SNRComputeAgent',
+    'SpectralDecompAgent',
     'WellTieAgent',
     'WindowExtractorAgent',
 ]

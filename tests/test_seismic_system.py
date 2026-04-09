@@ -591,3 +591,100 @@ class TestExtractionIntegrity:
         assert 0.0 <= result["coherence_drop"] <= 1.0, (
             f"coherence_drop out of range: {result['coherence_drop']}"
         )
+
+
+# =============================================================================
+# PHASE 4: ADVANCED SEISMIC ATTRIBUTES
+# =============================================================================
+
+
+@pytest.mark.system
+class TestSpectralDecompSystem:
+    """Spectral decomposition against Volve survey."""
+
+    def test_spectral_decomp_volve(self):
+        """Spectral decomp on Volve zone → dominant_frequency > 0, bandwidth > 0."""
+        if not _check_backend():
+            pytest.skip("Backend not reachable")
+
+        start = time.time()
+        result = _mcp_call("compute_spectral_decomp", {
+            "survey_id": SURVEY_ID,
+            "inline_range": ZONE_INLINE,
+            "crossline_range": ZONE_CROSSLINE,
+            "sample_range": ZONE_SAMPLES,
+            "target_frequencies": [10, 20, 30, 40, 50, 60],
+        })
+        elapsed = time.time() - start
+
+        assert "dominant_frequency_hz" in result
+        assert result["dominant_frequency_hz"] > 0, (
+            f"Expected dominant_frequency > 0, got {result['dominant_frequency_hz']}"
+        )
+        assert result["spectral_bandwidth_hz"] > 0, (
+            f"Expected bandwidth > 0, got {result['spectral_bandwidth_hz']}"
+        )
+        assert result["peak_amplitude"] > 0
+        assert "frequency_amplitudes" in result
+        assert result.get("trace_count", 0) > 0
+        assert elapsed < 20.0, f"Spectral decomp took {elapsed:.1f}s (budget: 20s)"
+
+
+@pytest.mark.system
+class TestRMSAmplitudeSystem:
+    """RMS amplitude against Volve survey."""
+
+    def test_rms_amplitude_volve(self):
+        """RMS amplitude on Volve zone → rms_mean > 0, finite values."""
+        if not _check_backend():
+            pytest.skip("Backend not reachable")
+
+        start = time.time()
+        result = _mcp_call("compute_rms_amplitude", {
+            "survey_id": SURVEY_ID,
+            "inline_range": ZONE_INLINE,
+            "crossline_range": ZONE_CROSSLINE,
+            "sample_range": ZONE_SAMPLES,
+        })
+        elapsed = time.time() - start
+
+        assert "rms_mean" in result
+        assert result["rms_mean"] > 0, (
+            f"Expected rms_mean > 0, got {result['rms_mean']}"
+        )
+        assert result["rms_max"] >= result["rms_min"]
+        assert result["dynamic_range_db"] >= 0
+        assert 0.0 <= result["anomalous_trace_ratio"] <= 1.0
+        assert result.get("trace_count", 0) > 0
+        assert elapsed < 10.0, f"RMS amplitude took {elapsed:.1f}s (budget: 10s)"
+
+
+@pytest.mark.system
+class TestInstantaneousSystem:
+    """Instantaneous attributes against Volve survey."""
+
+    def test_instantaneous_volve(self):
+        """Instantaneous attrs on Volve zone → envelope_mean > 0, frequency finite."""
+        if not _check_backend():
+            pytest.skip("Backend not reachable")
+
+        start = time.time()
+        result = _mcp_call("compute_instantaneous_attributes", {
+            "survey_id": SURVEY_ID,
+            "inline_range": ZONE_INLINE,
+            "crossline_range": ZONE_CROSSLINE,
+            "sample_range": ZONE_SAMPLES,
+        })
+        elapsed = time.time() - start
+
+        assert "envelope_mean" in result
+        assert result["envelope_mean"] > 0, (
+            f"Expected envelope_mean > 0, got {result['envelope_mean']}"
+        )
+        assert result["phase_stability"] >= 0.0
+        assert result["frequency_mean_hz"] > 0, (
+            f"Expected frequency_mean > 0, got {result['frequency_mean_hz']}"
+        )
+        assert result["frequency_bandwidth_hz"] >= 0
+        assert result.get("trace_count", 0) > 0
+        assert elapsed < 15.0, f"Instantaneous attrs took {elapsed:.1f}s (budget: 15s)"

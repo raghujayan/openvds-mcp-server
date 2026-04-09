@@ -20,8 +20,9 @@ from verity.core.models import (
 )
 from verity.core.mass_functions import (
     seismic_extraction_mass, amplitude_analysis_mass, snr_mass,
-    coherence_mass, lateral_continuity_mass, log_curve_quality_mass,
-    well_seismic_tie_mass, formation_top_mass,
+    coherence_mass, lateral_continuity_mass,
+    spectral_decomp_mass, rms_amplitude_mass, instantaneous_attributes_mass,
+    log_curve_quality_mass, well_seismic_tie_mass, formation_top_mass,
 )
 from verity.core.templates import get_template
 from verity.persistence.store import PersistenceStore
@@ -78,6 +79,9 @@ _TOOL_TEMPLATE_MAP: Dict[str, str] = {
     "compute_lateral_continuity": "spatial_analysis",
     "compute_coherence": "coherence_check",
     "compute_snr": "snr_computation",
+    "compute_spectral_decomp": "spectral_decomposition",
+    "compute_rms_amplitude": "rms_amplitude",
+    "compute_instantaneous_attributes": "instantaneous_attributes",
     "detect_outliers": "amplitude_analysis",
     # Spatial
     "verify_spatial_coordinates": "metadata_query",
@@ -171,6 +175,10 @@ def _extract_stats(tool_result: Any) -> dict:
             "correlation_coefficient", "time_shift_ms",
             "num_confirming_curves", "pick_method",
             "contrast_ratio",
+            # Phase 4: Advanced seismic attributes
+            "spectral_bandwidth_hz", "dominant_frequency_hz",
+            "rms_dynamic_range_db", "anomalous_trace_ratio",
+            "phase_stability", "frequency_bandwidth_hz",
             # Additional keys from MCP tool results (for diagnostics)
             "amplitude_range", "mean_amplitude", "std_amplitude",
             "null_traces",
@@ -259,6 +267,48 @@ def _compute_mass_diagnostics(template_id: str, stats: dict, config: ThresholdCo
             diag["inputs"] = {"coherence_drop": round(float(cd), 3), "trace_count": int(tc)}
             diag["result"] = f"coherence_drop={float(cd):.3f}, traces={int(tc)}"
 
+    elif template_id == "spectral_decomposition":
+        bw = stats.get("spectral_bandwidth_hz")
+        df = stats.get("dominant_frequency_hz")
+        if bw is not None and df is not None:
+            cfg = config.spectral_decomp
+            bw, df = float(bw), float(df)
+            diag["inputs"] = {"spectral_bandwidth_hz": round(bw, 1), "dominant_frequency_hz": round(df, 1)}
+            if bw >= cfg.bandwidth_excellent_hz:
+                diag["result"] = f"excellent bandwidth (>= {cfg.bandwidth_excellent_hz} Hz) -> m(H)=0.60"
+            elif bw >= cfg.bandwidth_good_hz:
+                diag["result"] = f"good bandwidth (>= {cfg.bandwidth_good_hz} Hz) -> m(H)=0.45"
+            elif bw >= cfg.bandwidth_fair_hz:
+                diag["result"] = f"fair bandwidth (>= {cfg.bandwidth_fair_hz} Hz) -> m(H)=0.30"
+            else:
+                diag["result"] = f"poor bandwidth (< {cfg.bandwidth_fair_hz} Hz) -> m(H)=0.15"
+
+    elif template_id == "rms_amplitude":
+        dr = stats.get("rms_dynamic_range_db")
+        ar = stats.get("anomalous_trace_ratio")
+        if dr is not None and ar is not None:
+            cfg = config.rms_amplitude
+            diag["inputs"] = {"rms_dynamic_range_db": round(float(dr), 1), "anomalous_trace_ratio": round(float(ar), 4)}
+            if float(dr) >= cfg.dynamic_range_strong_db:
+                diag["result"] = f"strong dynamic range (>= {cfg.dynamic_range_strong_db} dB)"
+            elif float(dr) >= cfg.dynamic_range_moderate_db:
+                diag["result"] = f"moderate dynamic range (>= {cfg.dynamic_range_moderate_db} dB)"
+            else:
+                diag["result"] = f"weak dynamic range (< {cfg.dynamic_range_moderate_db} dB)"
+
+    elif template_id == "instantaneous_attributes":
+        ps = stats.get("phase_stability")
+        fbw = stats.get("frequency_bandwidth_hz")
+        if ps is not None and fbw is not None:
+            cfg = config.instantaneous
+            diag["inputs"] = {"phase_stability": round(float(ps), 3), "frequency_bandwidth_hz": round(float(fbw), 1)}
+            if float(ps) >= cfg.phase_stability_strong:
+                diag["result"] = f"high phase stability (>= {cfg.phase_stability_strong}) -> m(H)=0.55"
+            elif float(ps) >= cfg.phase_stability_moderate:
+                diag["result"] = f"moderate phase stability (>= {cfg.phase_stability_moderate}) -> m(H)=0.35"
+            else:
+                diag["result"] = f"low phase stability (< {cfg.phase_stability_moderate}) -> m(H)=0.15"
+
     elif template_id == "log_extraction":
         nr = stats.get("null_ratio")
         vr = stats.get("value_range")
@@ -303,6 +353,24 @@ def _compute_mass(template_id: str, stats: dict, config: ThresholdConfig) -> Mas
             if cr is not None and ac is not None:
                 return lateral_continuity_mass(float(cr), float(ac), config)
 
+        elif template_id == "spectral_decomposition":
+            bw = stats.get("spectral_bandwidth_hz")
+            df = stats.get("dominant_frequency_hz")
+            if bw is not None and df is not None:
+                return spectral_decomp_mass(float(bw), float(df), config)
+
+        elif template_id == "rms_amplitude":
+            dr = stats.get("rms_dynamic_range_db")
+            ar = stats.get("anomalous_trace_ratio")
+            if dr is not None and ar is not None:
+                return rms_amplitude_mass(float(dr), float(ar), config)
+
+        elif template_id == "instantaneous_attributes":
+            ps = stats.get("phase_stability")
+            fbw = stats.get("frequency_bandwidth_hz")
+            if ps is not None and fbw is not None:
+                return instantaneous_attributes_mass(float(ps), float(fbw), config)
+
         elif template_id == "log_extraction":
             nr = stats.get("null_ratio")
             vr = stats.get("value_range")
@@ -336,6 +404,7 @@ def _compute_mass(template_id: str, stats: dict, config: ThresholdConfig) -> Mas
 _METADATA_TEMPLATES = {"metadata_query"}
 _EXTRACTION_TEMPLATES = {"seismic_extraction", "log_extraction"}
 _ATTRIBUTE_TEMPLATES = {"amplitude_analysis", "spatial_analysis", "coherence_check", "snr_computation",
+                        "spectral_decomposition", "rms_amplitude", "instantaneous_attributes",
                         "well_seismic_tie", "formation_pick"}
 _INTERPRETATION_TEMPLATES = {"interpretation", "validation", "remediation", "confidence_score"}
 
@@ -419,6 +488,9 @@ class ChatInterceptor:
                                      if k in ("dynamic_range_db", "null_trace_ratio", "snr_db",
                                               "coherence_drop", "trace_count", "contrast_ratio",
                                               "amplitude_range", "null_traces",
+                                              "spectral_bandwidth_hz", "dominant_frequency_hz",
+                                              "rms_dynamic_range_db", "anomalous_trace_ratio",
+                                              "phase_stability", "frequency_bandwidth_hz",
                                               "null_ratio", "value_range", "sampling_interval",
                                               "correlation_coefficient", "time_shift_ms",
                                               "num_confirming_curves", "pick_method")},

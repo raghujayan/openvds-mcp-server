@@ -23,6 +23,7 @@
 
 ### Phase 5: ADME Activity Sync + OSDU Activity Model UI (2026-04-05)
 
+
 **Phase 5A: Backend Wiring**
 - `OSDUActivitySync` wired into `ChatInterceptor` via `ValidationWrapper`
 - `ActivityManager` initialized at startup from OSDU profile
@@ -47,298 +48,216 @@
 - VR-C03 false CRITICAL: expanded tool allowlist for amplitude provenance
 - Backend logs: `start-all.sh` now outputs to terminal via `tee`
 
----
-
-## Current Phase
+### Phase 6: UI Humanization (DS Engine → Plain Language) (2026-04-08)
+- `verity/core/ui_mapping.py` — pure functions: `conflict_badge`, `disbelief_indicator`, `compute_recommendations`, `validation_display`, `remediation_indicator`, `template_plain_name`, `template_category`
+- `validation_wrapper.py` `get_lineage_data()` — injects plain_name, category, compute_tier, conflict_badge, disbelief, recommendations into API response
+- `LineagePanel.tsx` — three-level progressive disclosure: Summary (confidence bar, source agreement, What's Missing), Detail (plain-language timeline), Auditor (full DAG, unchanged)
+- `chat.ts` — TypeScript types for ConflictBadge, Recommendation, DisbeliefIndicator, RemediationIndicator
+- 38 tests passing (conflict badges, disbelief, recommendations, validation display, remediation, template names)
 
 ### Phase 9: Seismic Data Extraction Integrity (2026-04-07)
-
-**Goal:** Prove that amplitude values extracted via MCP tools are 100% correct.
-Three bugs found during manual QC of Volve survey near well 15/9-F-11 B.
-
-#### Bug 1: Extraction stats computed on raw buffer including sentinels
-
-**File:** `src/vds_client.py`, `_compute_extraction_stats()`, lines 237-239
-
-**Problem:** `amplitude_range`, `mean_amplitude`, `std_amplitude` are computed on the raw buffer (including NaN and sentinel values), while `dynamic_range_db` correctly uses the `clean` array. If the VDS sentinel is `-3.4e38`, min amplitude shows `-3.4e38`. If the sentinel is NaN, mean/std return NaN.
-
-**Fix:** Compute all stats from `clean` (the already-masked array at line 230). When `clean` is empty (all data is sentinel/NaN), return explicit `null` values with a clear `data_quality` flag.
-
-#### Bug 2: `waitForCompletion()` return value not checked
-
-**Files:**
-- `src/compute_agents/coherence_agent.py`, line 436
-- `src/vds_client.py`, line 266 (`_safe_wait_for_completion`)
-
-**Problem:** OpenVDS `requestVolumeSubset().waitForCompletion()` returns `True` on success, `False` on error. Both call sites ignore the return value. A failed request silently leaves the buffer as uninitialized memory (or whatever `np.empty` allocated).
-
-**Fix:** Check the return value. On failure, raise a clear exception with the error message from `request.getErrorMessage()` (OpenVDS API). In `coherence_agent.py`, also switch `np.empty` → `np.full(..., np.nan)` so uninitialized buffers are detectably invalid rather than random garbage.
-
-#### Bug 3: `np.empty` used for volume allocation in coherence agent
-
-**File:** `src/compute_agents/coherence_agent.py`, lines 419 and 423
-
-**Problem:** `np.empty` allocates uninitialized memory. If a VDS request fails silently (bug 2), the buffer contains random floats that could pass `np.isfinite()` checks — making garbage data look like valid seismic amplitudes.
-
-**Fix:** Use `np.full((shape), np.nan, dtype=np.float32)` so unwritten regions are always detectable as invalid. This is defense-in-depth alongside bug 2's fix.
+- Fixed extraction stats to use clean array (excluding NaN/sentinels) in `vds_client.py`
+- `waitForCompletion()` return value checked — raises `VDSExtractionError` on failure
+- `np.empty` → `np.full(..., np.nan)` in coherence agent for defense-in-depth
+- DS conflict wiring fixes
 
 ---
 
-#### Implementation Plan (TDD)
+### Phase 4: Advanced Seismic Attributes (2026-04-08)
 
-##### Step 1: RED — Write failing tests for Bug 1
+**Implemented:** 3 compute agents + mass functions + thresholds + templates + interceptor wiring + UI mapping
+- **4A: Spectral Decomposition** — `SpectralDecompAgent`, short-window DFT, `spectral_decomp_mass(bandwidth_hz, dominant_freq_hz)`
+- **4B: RMS Amplitude** — `RMSAmplitudeAgent`, per-trace RMS + anomaly detection, `rms_amplitude_mass(rms_dynamic_range_db, anomalous_trace_ratio)`
+- **4C: Instantaneous Attributes** — `InstantaneousAgent`, Hilbert transform → envelope/phase/freq, `instantaneous_attributes_mass(phase_stability, frequency_bandwidth_hz)`
+- 4D (AVO) deferred — requires pre-stack data
+- 41 new tests (pure computation + mass functions + interceptor routing), 482 total passing
+- MCP tools: `compute_spectral_decomp`, `compute_rms_amplitude`, `compute_instantaneous_attributes` (registration pending in openvds_mcp_server.py — requires Docker rebuild)
 
-**File:** `tests/test_extraction_stats.py` (new)
+**Detailed plan below (for reference):**
 
-| Test | Verifies |
-|------|----------|
-| `test_stats_exclude_nan_sentinels` | Buffer with NaN traces → stats computed from clean data only, not NaN |
-| `test_stats_exclude_float_sentinels` | Buffer with `-3.4e38` sentinel → stats exclude sentinel, report clean min/max/mean |
-| `test_stats_all_sentinel_returns_null` | Buffer of all sentinels → amplitude_range/mean/std are `None`, not NaN/`-inf` |
-| `test_stats_mixed_sentinel_and_valid` | Buffer with 50% sentinel, 50% real → stats match real data only |
-| `test_null_trace_count_correct` | Buffer with 3 null traces → `null_traces` == 3 regardless of sentinel type |
-| `test_dynamic_range_consistent_with_stats` | `dynamic_range_db` uses same clean data as `amplitude_range` |
+**Scope:** 4A (Spectral Decomposition), 4B (RMS Amplitude), 4C (Instantaneous Attributes). 4D (AVO) deferred — requires pre-stack data which Volve post-stack doesn't have.
 
-Run tests → confirm RED (all 6 fail because current code uses raw buffer).
+Each sub-phase follows the same pattern (established in Phases 1-3):
+1. Compute agent (`src/compute_agents/`) inheriting `BaseComputeAgent`
+2. Mass function (`verity/core/mass_functions.py`)
+3. Threshold dataclass (`verity/core/models.py`) added to `ThresholdConfig`
+4. Template registered (`verity/core/templates.py`)
+5. MCP tool definition + dispatch (`src/openvds_mcp_server.py`)
+6. Chat interceptor wiring (`verity/integration/chat_interceptor.py`)
+7. UI mapping (`verity/core/ui_mapping.py`)
+8. Agent manager init (`src/agent_manager.py`, `src/compute_agents/__init__.py`)
+9. Unit tests + interceptor routing tests
+10. System test against Volve (Rule #2)
 
-##### Step 2: GREEN — Fix Bug 1
+---
 
-Edit `src/vds_client.py` `_compute_extraction_stats()`:
-- Replace `buffer.min()/max()/mean()/std()` with `clean` equivalents
-- Handle empty `clean` array → return `None` for numeric stats
-- Ensure `null_traces` and `null_trace_ratio` remain correct
+#### Phase 4A: Spectral Decomposition
+
+**What:** Short-window DFT at user-specified target frequencies. Returns dominant frequency, spectral bandwidth, and per-frequency amplitude maps. Key for thin-bed detection, DHI identification, and stratigraphic analysis.
+
+**Compute agent:** `src/compute_agents/spectral_decomp_agent.py`
+- `SpectralDecompAgent(BaseComputeAgent)`
+- `compute_spectral_from_data(data_2d, sample_rate_ms, target_freqs, window_samples)` — pure computation, testable without VDS
+  - Short-window DFT (Hanning-windowed) centered at each sample
+  - Returns: `dominant_frequency_hz`, `spectral_bandwidth_hz`, `peak_amplitude`, `frequency_amplitudes` dict
+- `compute_spectral_decomp(survey_id, inline_range, crossline_range, sample_range, target_frequencies, window_ms)` — VDS extraction + compute
+
+**Mass function:** `spectral_decomp_mass(bandwidth_hz, dominant_freq_hz, config)`
+- Wider bandwidth = more frequencies preserved = better data quality for interpretation
+- Thresholds: `bandwidth_excellent_hz=30`, `bandwidth_good_hz=15`, `bandwidth_fair_hz=8`
+- High bandwidth → m(H)=0.60, m(¬H)=0.05 | Low bandwidth → m(H)=0.20, m(¬H)=0.30
+
+**Threshold dataclass:** `SpectralDecompThresholds`
+- `bandwidth_excellent_hz: float = 30`
+- `bandwidth_good_hz: float = 15`
+- `bandwidth_fair_hz: float = 8`
+- `belief_cap: float = 0.65`
+
+**Template:** `spectral_decomposition` → evidence_group `seismic_attribute`, compute_tier `local`
+
+**MCP tool:** `compute_spectral_decomp` — inputs: survey_id, inline_range, crossline_range, sample_range, target_frequencies (array of Hz), window_ms (default 40)
+
+---
+
+#### Phase 4B: RMS Amplitude
+
+**What:** Root-mean-square amplitude in a time window. Standard DHI (Direct Hydrocarbon Indicator) attribute. Used to map amplitude anomalies at horizon level.
+
+**Compute agent:** `src/compute_agents/rms_amplitude_agent.py`
+- `RMSAmplitudeAgent(BaseComputeAgent)`
+- `compute_rms_from_data(data_2d, sample_rate_ms)` — pure computation
+  - RMS per trace in window, mean/std across traces, anomaly detection (traces > 2σ from mean RMS)
+  - Returns: `rms_mean`, `rms_std`, `rms_min`, `rms_max`, `anomalous_trace_ratio`, `dynamic_range_db`
+- `compute_rms_amplitude(survey_id, inline_range, crossline_range, sample_range)` — VDS extraction + compute
+
+**Mass function:** `rms_amplitude_mass(rms_dynamic_range_db, anomalous_trace_ratio, config)`
+- High dynamic range + clear anomalies = stronger evidence
+- Thresholds: `dynamic_range_strong_db=25`, `dynamic_range_moderate_db=15`, `anomaly_ratio_significant=0.1`
+
+**Threshold dataclass:** `RMSAmplitudeThresholds`
+- `dynamic_range_strong_db: float = 25`
+- `dynamic_range_moderate_db: float = 15`
+- `anomaly_ratio_significant: float = 0.1`
+- `belief_cap: float = 0.65`
+
+**Template:** `rms_amplitude` → evidence_group `seismic_attribute`, compute_tier `local`
+
+**MCP tool:** `compute_rms_amplitude` — inputs: survey_id, inline_range, crossline_range, sample_range
+
+---
+
+#### Phase 4C: Instantaneous Attributes
+
+**What:** Hilbert transform → analytic signal → envelope (instantaneous amplitude), instantaneous phase, instantaneous frequency. Three attributes from one computation. Core interpretation tools.
+
+**Compute agent:** `src/compute_agents/instantaneous_agent.py`
+- `InstantaneousAgent(BaseComputeAgent)`
+- `compute_instantaneous_from_data(data_2d, sample_rate_ms)` — pure computation
+  - Hilbert transform per trace → analytic signal
+  - Envelope = |analytic|, Phase = angle(analytic), Frequency = d(phase)/dt / (2π·dt)
+  - Returns: `envelope_mean`, `envelope_std`, `phase_stability` (fraction of traces with smooth phase), `frequency_mean_hz`, `frequency_std_hz`, `frequency_bandwidth_hz`
+- `compute_instantaneous_attributes(survey_id, inline_range, crossline_range, sample_range)` — VDS extraction + compute
+
+**Mass function:** `instantaneous_attributes_mass(phase_stability, frequency_bandwidth_hz, config)`
+- Stable phase + wide frequency band = high-quality data for interpretation
+- Thresholds: `phase_stability_strong=0.8`, `phase_stability_moderate=0.5`, `frequency_bandwidth_good_hz=20`
+
+**Threshold dataclass:** `InstantaneousThresholds`
+- `phase_stability_strong: float = 0.8`
+- `phase_stability_moderate: float = 0.5`
+- `frequency_bandwidth_good_hz: float = 20`
+- `belief_cap: float = 0.60`
+
+**Template:** `instantaneous_attributes` → evidence_group `seismic_attribute`, compute_tier `local`
+
+**MCP tool:** `compute_instantaneous_attributes` — inputs: survey_id, inline_range, crossline_range, sample_range
+
+---
+
+#### Implementation Plan (TDD, 3 sub-phases)
+
+##### Step 1: RED — Write failing tests for all 3 agents + mass functions + interceptor routing
+
+**New test files:**
+- `tests/test_spectral_decomp_agent.py` — pure computation + interceptor routing (≈10 tests)
+- `tests/test_rms_amplitude_agent.py` — pure computation + interceptor routing (≈10 tests)
+- `tests/test_instantaneous_agent.py` — pure computation + interceptor routing (≈10 tests)
+
+**Tests per agent (same pattern as `test_snr_agent.py`):**
+
+| Category | Tests |
+|----------|-------|
+| Pure computation — expected output | Signal with known freq → correct dominant_frequency |
+| Pure computation — edge cases | All NaN → graceful fallback |
+| Pure computation — output keys | Result contains all required keys |
+| Mass function — tiered thresholds | Excellent/good/fair/poor → expected m(H) |
+| Interceptor routing | Tool result → template_id → correct mass values |
+| Interceptor diagnostics | Diagnostics populated with correct input keys |
+
+Run → confirm all RED.
+
+##### Step 2: GREEN — Implement all 3 agents + mass functions + wiring
+
+For EACH agent (4A, 4B, 4C):
+1. Add threshold dataclass to `verity/core/models.py` + wire into `ThresholdConfig`
+2. Add mass function to `verity/core/mass_functions.py`
+3. Add template to `verity/core/templates.py`
+4. Add compute agent to `src/compute_agents/`
+5. Add to `src/compute_agents/__init__.py`
+6. Add to `src/agent_manager.py`
+7. Add MCP tool definition + dispatch to `src/openvds_mcp_server.py`
+8. Add tool→template mapping in `verity/integration/chat_interceptor.py`
+9. Add stats extraction keys in `_extract_stats()` and `_extracted_stats` allowlist
+10. Add `_compute_mass()` routing branch
+11. Add `_compute_mass_diagnostics()` branch
+12. Add to `_ATTRIBUTE_TEMPLATES` set
+13. Add to `verity/core/ui_mapping.py` (TEMPLATE_PLAIN_NAMES + TEMPLATE_CATEGORIES)
 
 Run tests → confirm GREEN.
 
-##### Step 3: RED — Write failing tests for Bug 2
-
-**File:** `tests/test_extraction_stats.py` (append)
-
-| Test | Verifies |
-|------|----------|
-| `test_safe_wait_raises_on_failure` | Mock VDS request returning False → raises `VDSExtractionError` |
-| `test_coherence_agent_raises_on_vds_failure` | Coherence agent with mock failing request → raises, not silent garbage |
-
-Run tests → confirm RED.
-
-##### Step 4: GREEN — Fix Bug 2
-
-- `src/vds_client.py`: Check return value of `waitForCompletion()` in `_safe_wait_for_completion`. Raise `VDSExtractionError` on failure.
-- `src/compute_agents/coherence_agent.py`: Check return value at line 436. Raise on failure.
-
-Run tests → confirm GREEN.
-
-##### Step 5: RED — Write failing test for Bug 3
-
-**File:** `tests/test_extraction_stats.py` (append)
-
-| Test | Verifies |
-|------|----------|
-| `test_coherence_unwritten_buffer_is_nan` | Volume allocated but never written → all NaN, detected by `valid_count == 0` |
-
-Run tests → confirm RED (currently uses `np.empty` which may contain finite garbage).
-
-##### Step 6: GREEN — Fix Bug 3
-
-- `src/compute_agents/coherence_agent.py`: Change `np.empty` → `np.full(..., np.nan)` at lines 419 and 423.
-
-Run tests → confirm GREEN.
-
-##### Step 7: Run full test suite
-
-- All new tests pass
-- All 26 pre-existing passing tests still pass
-- No regressions
-
-##### Step 8: System test against Volve (Rule #2)
+##### Step 3: System tests against Volve (Rule #2)
 
 **File:** `tests/test_seismic_system.py` (append)
 
 | Test | Verifies |
 |------|----------|
-| `test_inline_stats_exclude_sentinels` | Extract inline 10150 from Volve → stats are finite, not NaN |
-| `test_coherence_returns_valid_data` | Coherence for IL 10100-10200, XL 2100-2300, samples 300-700 → `valid_voxels > 0` |
+| `test_spectral_decomp_volve` | Spectral decomp on Volve IL 10150 → dominant_frequency > 0, bandwidth > 0 |
+| `test_rms_amplitude_volve` | RMS amplitude on Volve zone → rms_mean > 0, finite values |
+| `test_instantaneous_volve` | Instantaneous attrs on Volve IL 10150 → envelope_mean > 0, frequency finite |
 
 Mark `@pytest.mark.system`.
 
+##### Step 4: Full test suite regression check
+
+- All new tests pass
+- All pre-existing tests still pass
+- No regressions
+
 ---
 
-#### Files Changed
+#### Files Changed (All 3 sub-phases combined)
 
 | File | Change |
 |------|--------|
-| `tests/test_extraction_stats.py` | New — 9 unit tests for all 3 bugs |
-| `tests/test_seismic_system.py` | Append — 2 system tests against Volve |
-| `src/vds_client.py` | Fix `_compute_extraction_stats()` + `_safe_wait_for_completion()` |
-| `src/compute_agents/coherence_agent.py` | Fix `waitForCompletion` check + `np.empty` → `np.full` |
+| `src/compute_agents/spectral_decomp_agent.py` | New — spectral decomposition agent |
+| `src/compute_agents/rms_amplitude_agent.py` | New — RMS amplitude agent |
+| `src/compute_agents/instantaneous_agent.py` | New — instantaneous attributes agent |
+| `src/compute_agents/__init__.py` | Add 3 new exports |
+| `src/agent_manager.py` | Init 3 new agents |
+| `src/openvds_mcp_server.py` | 3 new MCP tool defs + dispatch branches |
+| `verity/core/models.py` | 3 new threshold dataclasses + ThresholdConfig fields |
+| `verity/core/mass_functions.py` | 3 new mass functions |
+| `verity/core/templates.py` | 3 new template registrations |
+| `verity/core/ui_mapping.py` | 3 new entries in TEMPLATE_PLAIN_NAMES + TEMPLATE_CATEGORIES |
+| `verity/integration/chat_interceptor.py` | 3 new tool→template mappings + mass routing + stats keys |
+| `tests/test_spectral_decomp_agent.py` | New — ≈10 tests |
+| `tests/test_rms_amplitude_agent.py` | New — ≈10 tests |
+| `tests/test_instantaneous_agent.py` | New — ≈10 tests |
+| `tests/test_seismic_system.py` | Append — 3 system tests |
 
 ---
 
 ## Future Phases
-
-### Phase 4: Advanced Seismic Attributes
-New compute tools + mass functions for industry-standard attributes:
-- **4A. Spectral Decomposition** — Short-window DFT/CWT at target frequencies, spectral bandwidth
-- **4B. RMS Amplitude** — Root-mean-square in time window around horizon, DHI detection
-- **4C. Instantaneous Attributes** — Hilbert transform → envelope, phase, frequency
-- **4D. AVO Analysis** — Amplitude vs offset (requires pre-stack data)
-
-### Phase 6: UI Humanization (DS Engine → Plain Language)
-
-Reference: `docs/VERITY_DS_to_UI_Mapping.docx`
-
-**Principle:** The engine thinks in mass functions. The UI speaks in recommendations. No DS notation, formulas, or variable names ever appear in the user interface.
-
-**Frontend-only phase** — no backend changes needed. All data already exists in the lineage API responses.
-
-#### Step 1: SDD — Define the three disclosure levels
-
-**Level 1 — Summary (default view, always visible):**
-
-| Current | New |
-|---------|-----|
-| Four separate cards: Belief, Plausibility, Conflict, Ignorance | Single confidence range bar: left edge = Belief, right edge = Plausibility |
-| "Belief: 60.3%" | "Confidence: 60%" as headline |
-| "Plausibility: 97.0%" | "Up to 97% with available evidence" (tooltip on bar right edge) |
-| "Conflict: 0.000" | Green badge: "Sources agree" (or yellow/red per thresholds) |
-| "Ignorance: 34.3% — Addressable with more data" | "What's Missing" card: "Could be strengthened by: well logs (high impact)" |
-| "0 remediated" | Hidden unless > 0, then: "System caught and corrected 1 issue" prominently |
-
-Conflict badge thresholds (from mapping doc):
-- K < 0.15 → green "Sources agree"
-- 0.15 ≤ K < 0.35 → yellow "Sources partially disagree" + expandable detail
-- K ≥ 0.35 → red "Sources conflict — interpretation paused"
-
-Evidence-against indicator (from mapping doc):
-- m(¬H) > 0.15 → show "Evidence against this exists" — otherwise hidden
-
-**Level 2 — Detail (tap/click to expand):**
-
-| Current | New |
-|---------|-----|
-| Activity Chain as DAG nodes with template IDs | Timeline of plain-language steps: "Amplitude extraction" not "seismic_extraction" |
-| Template badges: "seismic_view", "seismic_attribute" | "Seismic Data", "Quality Check", "Well Data" |
-| Node detail: mass function computation steps | "This step contributed 49% confidence from seismic data quality analysis" |
-| Compute tier not shown | Icon per step: laptop (local), cloud, rocket (HPC) |
-| Duration not shown | "Completed in 4.2s" badge on each step |
-| "5 activities, 4 hops, 0 remediated" | "5 steps taken, all sources agree" |
-
-Validation display:
-- All PASS → green check "Verified — all checks passed"
-- WARNING(s) → yellow triangle "2 items flagged" with plain-language descriptions on expand
-- CRITICAL (pre-remediation) → never shown, system auto-remediates
-- CRITICAL + remediation failed → red "Could not verify — missing data" + what's needed
-- Rule IDs (VR-C01, etc.) → never shown. Plain-language: "Amplitude values verified"
-
-**Level 3 — Auditor (toggle in panel header, default OFF):**
-
-| Element | Content |
-|---------|---------|
-| Interactive DAG | The current React Flow visualization (unchanged) |
-| Mass function diagnostics | m(H), m(¬H), m(Θ), computation steps |
-| Extracted stats | Raw stats from tool results |
-| Conflict K value | Numeric value |
-| Node IDs, template IDs | Technical identifiers |
-
-This is the current view — it becomes the power-user/auditor view, hidden by default.
-
-#### Step 2: SDD — Tooltip system
-
-Every UI element gets a tooltip explaining what it means:
-
-| Element | Tooltip |
-|---------|---------|
-| Confidence bar | "The shaded region shows the confidence range. Left edge: minimum supported confidence. Right edge: maximum possible with current evidence. The gap is uncertainty that more data could resolve." |
-| Confidence % | "Based on {N} independent measurements. Higher means more evidence supports this interpretation." |
-| "Sources agree" badge | "All evidence sources (seismic, well data, attributes) point in the same direction." |
-| "Sources partially disagree" | "Some evidence sources give conflicting signals. Tap for details." |
-| "What's Missing" card | "These additional data sources would most reduce uncertainty in this interpretation." |
-| Timeline step | "Each step represents a tool call that produced evidence. Green = contributed confidence. Gray = structural (no evidence)." |
-| Self-correction indicator | "VERITY detected an issue in the AI's response and automatically corrected it before showing you the result." |
-
-#### Step 3: SDD — "What's Missing" recommendation engine
-
-The ignorance gap (m(Θ)) is currently just a number. The mapping doc says it should be an actionable recommendation. Logic:
-
-1. Check which evidence groups are present in the DAG (seismic_view, seismic_attribute, well_data, well_tie)
-2. For each MISSING group, estimate the confidence impact if it were added (based on typical mass function ranges from the threshold config)
-3. Rank by expected impact and display: "Could be strengthened by: well logs (high impact), coherence check (moderate impact)"
-
-This requires a small backend addition: `GET /api/chat/{id}/lineage` response includes a `recommendations` field computed from the DAG's missing evidence groups.
-
-#### Step 4: TDD RED — Write tests
-
-**File:** `verity/tests/test_ui_mapping.py` (new)
-
-| Test | Verifies |
-|------|----------|
-| `test_conflict_badge_green` | K < 0.15 → "Sources agree" |
-| `test_conflict_badge_yellow` | 0.15 ≤ K < 0.35 → "Sources partially disagree" |
-| `test_conflict_badge_red` | K ≥ 0.35 → "Sources conflict" |
-| `test_disbelief_hidden_when_low` | m(¬H) ≤ 0.15 → no "Evidence against" indicator |
-| `test_disbelief_shown_when_high` | m(¬H) > 0.15 → "Evidence against this exists" |
-| `test_recommendations_missing_well_data` | DAG with only seismic → recommends "well logs (high impact)" |
-| `test_recommendations_missing_attributes` | DAG with extraction only → recommends "SNR, coherence (moderate impact)" |
-| `test_recommendations_all_groups_present` | Full DAG → empty recommendations |
-| `test_validation_display_all_pass` | All rules pass → "Verified — all checks passed" |
-| `test_validation_display_warnings` | 2 warnings → "2 items flagged" |
-| `test_remediation_indicator` | remediation_count > 0 → "System caught and corrected..." |
-| `test_template_to_plain_language` | "seismic_extraction" → "Amplitude Extraction", "metadata_query" → "Metadata Lookup" |
-
-#### Step 5: Implement backend recommendation engine
-
-**File:** `mcp-ui-client/backend/app/validation_wrapper.py`
-
-Add `recommendations` field to `get_lineage_data()` response:
-```json
-{
-  "recommendations": [
-    {"action": "Acquire well logs", "impact": "high", "expected_boost": 24},
-    {"action": "Compute coherence", "impact": "moderate", "expected_boost": 12}
-  ]
-}
-```
-
-#### Step 6: Implement frontend — Level 1 (Summary)
-
-**File:** `mcp-ui-client/frontend/src/components/LineagePanel.tsx`
-
-Replace the four summary cards + confidence bar with:
-- Single range bar (Belief to Plausibility)
-- Confidence headline
-- Source agreement badge
-- "What's Missing" card
-- Self-correction indicator (when applicable)
-
-#### Step 7: Implement frontend — Level 2 (Detail)
-
-**File:** `mcp-ui-client/frontend/src/components/LineagePanel.tsx`
-
-Replace the DAG view (in default mode) with a vertical timeline:
-- Plain-language step names
-- Compute tier icons
-- Duration badges
-- Mini confidence dots (green/yellow/red)
-- Validation summary
-
-#### Step 8: Implement frontend — Level 3 (Auditor toggle)
-
-Add a toggle button in the panel header: "Technical View" / "Summary View"
-- Summary View (default): Levels 1 + 2
-- Technical View: Current DAG + diagnostics (unchanged)
-
-#### Step 9: Implement tooltips
-
-Add tooltips to all interactive elements using a lightweight tooltip component (title attribute or custom hover component).
-
-#### Files Changed
-
-| File | Change |
-|------|--------|
-| `verity/tests/test_ui_mapping.py` | New — tests for mapping logic |
-| `mcp-ui-client/backend/app/validation_wrapper.py` | Add `recommendations` to lineage response |
-| `mcp-ui-client/frontend/src/components/LineagePanel.tsx` | Three-level progressive disclosure + tooltips |
-| `mcp-ui-client/frontend/src/types/chat.ts` | Add recommendation types |
 
 ### Phase 7: Cross-Session Lineage
 Deferred from AD-P3-03:

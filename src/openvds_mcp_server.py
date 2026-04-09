@@ -1246,6 +1246,126 @@ Example:
                     }
                 ),
                 # =============================================================================
+                # PHASE 4: ADVANCED SEISMIC ATTRIBUTES
+                # =============================================================================
+                Tool(
+                    name="compute_spectral_decomp",
+                    description="[COMPUTE AGENT] Short-window spectral decomposition at target frequencies. Returns dominant_frequency_hz, spectral_bandwidth_hz, peak_amplitude, and per-frequency amplitude map. Use for thin-bed detection, DHI identification, and stratigraphic analysis. Execution: 2-8 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_inline, max_inline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_crossline, max_crossline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices (null = full depth)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "target_frequencies": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "description": "Frequencies to evaluate in Hz (default: [10, 20, 30, 40, 50, 60])"
+                            },
+                            "window_ms": {
+                                "type": "number",
+                                "description": "DFT window length in milliseconds (default: 40)",
+                                "default": 40,
+                                "minimum": 10,
+                                "maximum": 200
+                            }
+                        },
+                        "required": ["survey_id", "inline_range", "crossline_range"]
+                    }
+                ),
+                Tool(
+                    name="compute_rms_amplitude",
+                    description="[COMPUTE AGENT] Root-mean-square amplitude per trace in a time window. Returns rms_mean, rms_std, anomalous_trace_ratio (traces > 2σ from mean), and dynamic_range_db. Standard DHI attribute for mapping amplitude anomalies at horizon level. Execution: 1-4 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_inline, max_inline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_crossline, max_crossline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices (null = full depth)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            }
+                        },
+                        "required": ["survey_id", "inline_range", "crossline_range"]
+                    }
+                ),
+                Tool(
+                    name="compute_instantaneous_attributes",
+                    description="[COMPUTE AGENT] Hilbert transform → instantaneous envelope (amplitude), phase, and frequency. Returns envelope_mean, phase_stability (fraction of traces with smooth phase), frequency_mean_hz, frequency_bandwidth_hz. Three attributes from one computation — core interpretation tools. Execution: 2-6 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier"
+                            },
+                            "inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_inline, max_inline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "[min_crossline, max_crossline] world coordinates",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "sample_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [min_sample, max_sample] indices (null = full depth)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            }
+                        },
+                        "required": ["survey_id", "inline_range", "crossline_range"]
+                    }
+                ),
+                # =============================================================================
                 # PHASE 2: WELL-SEISMIC INTEGRATION TOOLS
                 # =============================================================================
                 Tool(
@@ -2213,6 +2333,48 @@ Returns both the raw trace data and a PNG visualization.""",
                         line_number=arguments["line_number"],
                         sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
                         correlation_threshold=arguments.get("correlation_threshold", 0.7),
+                    )
+
+                # Phase 4: Advanced Seismic Attributes
+                elif name == "compute_spectral_decomp":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.spectral_decomp_agent.compute_spectral_decomp(
+                        survey_id=arguments["survey_id"],
+                        inline_range=tuple(arguments["inline_range"]),
+                        crossline_range=tuple(arguments["crossline_range"]),
+                        sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
+                        target_frequencies=arguments.get("target_frequencies"),
+                        window_ms=arguments.get("window_ms", 40.0),
+                    )
+
+                elif name == "compute_rms_amplitude":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.rms_amplitude_agent.compute_rms_amplitude(
+                        survey_id=arguments["survey_id"],
+                        inline_range=tuple(arguments["inline_range"]),
+                        crossline_range=tuple(arguments["crossline_range"]),
+                        sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
+                    )
+
+                elif name == "compute_instantaneous_attributes":
+                    if not self.agent_manager:
+                        return [TextContent(
+                            type="text",
+                            text=json.dumps({"error": "Agent manager not initialized"})
+                        )]
+                    result = self.agent_manager.instantaneous_agent.compute_instantaneous_attributes(
+                        survey_id=arguments["survey_id"],
+                        inline_range=tuple(arguments["inline_range"]),
+                        crossline_range=tuple(arguments["crossline_range"]),
+                        sample_range=tuple(arguments["sample_range"]) if arguments.get("sample_range") else None,
                     )
 
                 # Phase 2: Well-Seismic Integration Tools
