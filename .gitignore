@@ -58,5 +58,8 @@ htmlcov/
 # MCP
 mcp_config.json
 
+# SSL certificates (generated locally by mkcert)
+certs/
+
 # UV package manager
 uv.lock

@@ -16,6 +16,14 @@ echo -e "${YELLOW}========================================${NC}"
 echo -e "${YELLOW}Stopping VDS Explorer Stack${NC}"
 echo -e "${YELLOW}========================================${NC}"
 
+# Stop Caddy reverse proxy
+echo -e "\n${YELLOW}Stopping Caddy reverse proxy...${NC}"
+if command -v caddy &>/dev/null; then
+    caddy stop 2>/dev/null && echo -e "${GREEN}✓ Caddy stopped${NC}" || echo -e "${YELLOW}Caddy not running${NC}"
+else
+    echo -e "${YELLOW}Caddy not installed${NC}"
+fi
+
 # Stop frontend (port 3000)
 echo -e "\n${YELLOW}Stopping frontend server...${NC}"
 if lsof -ti:3000 >/dev/null 2>&1; then

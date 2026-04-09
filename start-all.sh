@@ -276,6 +276,27 @@ start_frontend() {
     fi
 }
 
+# Function to start Caddy reverse proxy for HTTPS
+start_caddy() {
+    echo -e "\n${YELLOW}Starting Caddy reverse proxy (https://bluware-geoagent.dev)...${NC}"
+    cd "${PROJECT_ROOT}"
+
+    # Check prerequisites
+    if ! command -v caddy &>/dev/null; then
+        echo -e "${YELLOW}! Caddy not installed — skipping HTTPS proxy (install: brew install caddy)${NC}"
+        return 0
+    fi
+    if [ ! -f certs/bluware-geoagent.dev.pem ]; then
+        echo -e "${YELLOW}! SSL certs not found in certs/ — skipping HTTPS proxy${NC}"
+        echo -e "${YELLOW}  Generate with: mkdir -p certs && mkcert -cert-file certs/bluware-geoagent.dev.pem -key-file certs/bluware-geoagent.dev-key.pem bluware-geoagent.dev${NC}"
+        return 0
+    fi
+
+    caddy stop 2>/dev/null || true
+    caddy start --config Caddyfile --adapter caddyfile
+    echo -e "${GREEN}✓ Caddy running — https://bluware-geoagent.dev${NC}"
+}
+
 # Function to show status
 show_status() {
     echo -e "\n${GREEN}========================================${NC}"
@@ -286,6 +307,9 @@ show_status() {
     echo -e "  ${GREEN}✓${NC} Kibana: http://localhost:5601"
     echo -e "  ${GREEN}✓${NC} Backend API: http://localhost:8000"
     echo -e "  ${GREEN}✓${NC} Frontend UI: http://localhost:3000"
+    if command -v caddy &>/dev/null && caddy list-modules >/dev/null 2>&1; then
+        echo -e "  ${GREEN}✓${NC} HTTPS Proxy: https://bluware-geoagent.dev"
+    fi
 
     echo -e "\n${YELLOW}Logs:${NC}"
     echo -e "  Backend:  tail -f /tmp/backend.log"
@@ -299,7 +323,7 @@ show_status() {
 
     echo -e "\n${GREEN}Opening browser...${NC}"
     sleep 2
-    open http://localhost:3000
+    open https://bluware-geoagent.dev 2>/dev/null || open http://localhost:3000
 }
 
 # Main execution
@@ -307,6 +331,7 @@ main() {
     # If reset mode, stop everything first
     if [ "$RESET_MODE" = true ]; then
         echo -e "\n${YELLOW}Stopping all existing services...${NC}"
+        caddy stop 2>/dev/null || true
         ./stop-all.sh || true
         echo -e "${GREEN}✓ All services stopped${NC}"
         sleep 2
@@ -316,6 +341,7 @@ main() {
     start_docker_services  # Now includes MCP container with smart mount detection
     start_backend
     start_frontend
+    start_caddy
     show_status
 }
 

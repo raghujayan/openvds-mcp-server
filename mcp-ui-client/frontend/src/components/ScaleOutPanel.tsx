@@ -20,7 +20,7 @@ export const ScaleOutPanel: React.FC<ScaleOutPanelProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   // ScaleOut URLs - proxy through backend to handle auth
-  const PROXY_URL = 'http://localhost:8000/scaleout/';
+  const PROXY_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/scaleout/`;
   const EXTERNAL_URL = 'https://aws-tanmoy-hackathon.cloud.bluware.com';
 
   useEffect(() => {

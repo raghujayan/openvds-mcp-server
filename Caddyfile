@@ -1,0 +1,27 @@
+bluware-geoagent.dev {
+    tls certs/bluware-geoagent.dev.pem certs/bluware-geoagent.dev-key.pem
+
+    # SSE (Server-Sent Events) — disable buffering for streaming
+    # Must be before the general /api/* handler for specificity
+    handle /api/chat/*/stream {
+        reverse_proxy localhost:8000 {
+            flush_interval -1
+        }
+    }
+
+    # API and WebSocket requests → FastAPI backend
+    handle /api/* {
+        reverse_proxy localhost:8000
+    }
+    handle /ws {
+        reverse_proxy localhost:8000 {
+            header_up Connection {>Connection}
+            header_up Upgrade {>Upgrade}
+        }
+    }
+
+    # Everything else → Vite frontend dev server
+    handle {
+        reverse_proxy localhost:3000
+    }
+}

@@ -64,7 +64,7 @@ export const SystemStatusPanel: React.FC<SystemStatusPanelProps> = ({ isOpen, on
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch('http://localhost:8000/api/system/status');
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/system/status`);
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
       const data = await response.json();
       setStatus(data);

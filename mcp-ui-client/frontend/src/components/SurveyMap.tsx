@@ -36,7 +36,7 @@ interface Cluster {
   surveys: VDSSurvey[];
 }
 
-const API_BASE = 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 /**
  * SurveyMap - Custom React map with OpenStreetMap tiles (FREE FOREVER)

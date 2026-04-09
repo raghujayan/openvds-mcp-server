@@ -20,7 +20,7 @@ import { SurveyBounds } from '../components/3d/SliceControls';
 type RightPanelView = 'none' | '3d' | 'map' | 'scaleout' | 'lineage';
 
 // API base URL
-const API_BASE = 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 export default function ChatPage() {
   // Conversation state
@@ -1042,7 +1042,7 @@ export default function ChatPage() {
   useEffect(() => {
     const checkLlm = async () => {
       try {
-        const resp = await fetch('http://localhost:8000/api/chat/health');
+        const resp = await fetch(`${API_BASE}/api/chat/health`);
         const data = await resp.json();
         setLlmStatus(data.llm_status || (data.status === 'healthy' ? 'green' : 'red'));
       } catch {
@@ -1630,7 +1630,7 @@ export default function ChatPage() {
                           if (messages.length > 0 && !confirm('Changing data source will start a new conversation. Continue?')) return;
                           setDataSourceMode(mode);
                           localStorage.setItem('geoagent_data_source_mode', mode);
-                          fetch('http://localhost:8000/api/chat/data-source-mode', {
+                          fetch(`${API_BASE}/api/chat/data-source-mode`, {
                             method: 'PUT', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ mode }),
                           });
