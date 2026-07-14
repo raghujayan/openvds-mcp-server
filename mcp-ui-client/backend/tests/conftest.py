@@ -4,10 +4,16 @@ Shared test fixtures for GeoAgent backend tests.
 Provides mock OSDU environment, test settings, and httpx transport mocks.
 """
 
+import sys
 import json
 import pytest
 from pathlib import Path
 from typing import Dict, Any
+
+# Add project root to path for verity imports
+_project_root = Path(__file__).parent.parent.parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
 
 
 # ---------------------------------------------------------------------------

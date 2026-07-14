@@ -63,10 +63,15 @@ class ValidationPipeline:
         session_id: str,
         trigger_query: Optional[str] = None,
         model_name: Optional[str] = None,
+        is_remediation: bool = False,
     ) -> VerityResult:
         """Validate a Claude response and compute VERITY scores."""
         # Get context from interceptor
         context = interceptor.get_session_context(session_id)
+        # Include the user's trigger query so rules can consider operator intent
+        # (e.g., VR-W21 substitution detection on the prompt, not just the response).
+        if trigger_query:
+            context["trigger_query"] = trigger_query
 
         # Run rule engine
         validation_result = self._rule_engine.evaluate(response_text, context)
@@ -84,6 +89,65 @@ class ValidationPipeline:
         dag = interceptor.get_dag(session_id)
         leaves = dag.get_leaves()
         last_tool_id = leaves[-1].id if leaves else None
+
+        # ---- Operator Query root ------------------------------------------
+        # Every USER turn anchors its lineage in a single operator_query root
+        # node that captures the "why" — the operator's question. Remediation
+        # retries reuse the same op_query so a single question produces one
+        # root even if validate() is called multiple times.
+        existing_op_id = interceptor.get_current_turn_op_id(session_id) if is_remediation else None
+        if existing_op_id is not None:
+            op_id = existing_op_id
+            op_node = dag.get_node(op_id)
+        else:
+            op_id = str(uuid.uuid4())
+            turn_number = interceptor.next_turn_number(session_id)
+            op_node = ActivityInstance(
+                id=op_id,
+                template_id="operator_query",
+                name=f"Query {turn_number}",
+                compute_tier="local",
+                parent_ids=[],
+                input_refs=[],
+                output_refs=[],
+                parameters={
+                    "description": (trigger_query or "Operator query (not recorded)"),
+                    "actor": "Operator",
+                    "trigger_query": trigger_query,
+                    "turn_number": turn_number,
+                    "_diagnostics": {
+                        "template": "operator_query",
+                        "inputs": {"turn": turn_number, "query": trigger_query or ""},
+                        "steps": [
+                            f"Turn {turn_number}: operator posed a question that triggered this lineage chain.",
+                            "No belief contribution — this node captures intent, not evidence.",
+                        ],
+                        "result": "Passthrough (0% own confidence — anchors the chain)",
+                    },
+                },
+                validation=ValidationResult(
+                    rules_evaluated=[], remediation_attempted=False, remediation_succeeded=False,
+                ),
+                mass=_PASSTHROUGH_MASS,
+                timestamp_start=datetime.now(UTC),
+                session_id=session_id,
+                evidence_group="external",
+                status="completed",
+            )
+            dag.add_node(op_node)
+            interceptor.set_current_turn_op_id(session_id, op_id)
+
+        new_roots = interceptor.consume_current_turn_new_roots(session_id)
+        for root_id in new_roots:
+            # Safe: op_node was just created and has no descendants yet,
+            # or (remediation) op_node's descendants are independent of root_id.
+            dag.add_edge(op_id, root_id)
+            # Keep the child's parent_ids in sync with the DAG adjacency so the
+            # lineage serializer (which reads node.parent_ids directly) emits
+            # the op_query→root edges.
+            root_node = dag.get_node(root_id)
+            if op_id not in root_node.parent_ids:
+                root_node.parent_ids.append(op_id)
 
         # Add interpretation node — multi-parent merge of LEAF evidence nodes.
         # Only connect to evidence nodes that aren't ancestors of other evidence
@@ -168,6 +232,14 @@ class ValidationPipeline:
         for pid in parent_ids:
             dag.add_edge(pid, interp_id)
 
+        # If this turn introduced no new tool roots, the operator_query node
+        # has no children — anchor it to the interpretation directly so the
+        # "why → what was concluded" chain stays visible even for zero-tool turns.
+        if not new_roots:
+            dag.add_edge(op_id, interp_id)
+            if op_id not in interp_node.parent_ids:
+                interp_node.parent_ids.append(op_id)
+
         # Add validation node (passthrough — no mass of its own)
         val_id = str(uuid.uuid4())
         failed_rules = [r for r in validation_result.rules_evaluated if not r.passed]
@@ -234,9 +306,13 @@ class ValidationPipeline:
         dag.add_node(conf_node)
         dag.add_edge(val_id, conf_id)
 
-        # Sync pipeline nodes to OSDU (interpretation, validation, confidence)
+        # Sync pipeline nodes to OSDU. op_node is only synced on first creation
+        # (remediation retries reuse the existing, already-synced op_query).
         if interceptor._sync_adapter is not None:
-            for node in (interp_node, val_node, conf_node):
+            pipeline_nodes = [interp_node, val_node, conf_node]
+            if existing_op_id is None:
+                pipeline_nodes.insert(0, op_node)
+            for node in pipeline_nodes:
                 interceptor._fire_and_forget_sync(node)
 
         # Compute combined belief from the confidence leaf

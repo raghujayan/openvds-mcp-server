@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogOut, Key, ExternalLink, SlidersHorizontal } from 'lucide-react';
+import { X, Database, Zap, RefreshCw, Check, AlertCircle, Loader2, Settings, LogOut, Key, ExternalLink, SlidersHorizontal, Shield } from 'lucide-react';
+import { ValidationRulesPanel } from './ValidationRulesPanel';
 import { ThresholdPanel } from './ThresholdPanel';
 import type { ThresholdConfig } from '../types/chat';
 
@@ -52,7 +53,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout' | 'osdu' | 'thresholds'>('datahub');
+  const [activeTab, setActiveTab] = useState<'datahub' | 'scaleout' | 'osdu' | 'thresholds' | 'rules'>('datahub');
   const [settings, setSettings] = useState<SettingsState | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -530,6 +531,8 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           </div>
           <button
             onClick={onClose}
+            aria-label="Close settings"
+            title="Close"
             style={{
               background: 'none',
               border: 'none',
@@ -614,8 +617,12 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               transition: 'all 0.2s'
             }}
           >
-            <Database size={16} />
-            AWS EDI
+            <img
+              src="/edi-logo.png"
+              alt="AWS EDI"
+              title="AWS Energy Data Insights"
+              style={{ height: '22px', verticalAlign: 'middle' }}
+            />
           </button>
           <button
             onClick={() => setActiveTab('thresholds')}
@@ -638,6 +645,28 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           >
             <SlidersHorizontal size={16} />
             Thresholds
+          </button>
+          <button
+            onClick={() => setActiveTab('rules')}
+            style={{
+              flex: 1,
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              border: 'none',
+              backgroundColor: activeTab === 'rules' ? '#2c323a' : 'transparent',
+              color: activeTab === 'rules' ? '#cedfe7' : '#9ca3af',
+              cursor: 'pointer',
+              borderBottom: activeTab === 'rules' ? '2px solid #1976d2' : '2px solid transparent',
+              fontSize: '14px',
+              fontWeight: 500,
+              transition: 'all 0.2s'
+            }}
+          >
+            <Shield size={16} />
+            Rules
           </button>
         </div>
 
@@ -1462,6 +1491,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   )}
                 </div>
               )}
+
+              {/* Validation Rules Tab */}
+              {activeTab === 'rules' && <ValidationRulesPanel />}
             </>
           )}
 

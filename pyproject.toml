@@ -16,4 +16,5 @@ dependencies = [
 markers = [
     "e2e: end-to-end scenario tests",
     "system: system tests requiring OSDU connectivity and real data",
+    "eval: LLM-in-the-loop eval tests (requires full stack + Claude API, costs ~$1-3 per run)",
 ]

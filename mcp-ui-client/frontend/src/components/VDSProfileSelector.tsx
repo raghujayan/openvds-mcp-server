@@ -115,6 +115,8 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
       <button
         onClick={() => setIsOpen(!isOpen)}
         disabled={isSwitching}
+        aria-label="Source profiles selector"
+        title="Subsurface data source profiles"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -141,8 +143,22 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
           e.currentTarget.style.borderColor = 'rgba(206, 223, 231, 0.3)';
         }}
       >
-        <span>{currentProfile.icon}</span>
-        <span>{currentProfile.name}</span>
+        {currentProfile.id === 'osdu' ? (
+          <>
+            <img
+              src="/edi-logo.png"
+              alt=""
+              title="AWS Energy Data Insights"
+              style={{ height: '22px', verticalAlign: 'middle' }}
+            />
+            <span>AWS EDI</span>
+          </>
+        ) : (
+          <>
+            <span>{currentProfile.icon}</span>
+            <span>{currentProfile.name}</span>
+          </>
+        )}
         {isSwitching ? (
           <span style={{ fontSize: '12px', color: '#9ca3af' }}>⏳</span>
         ) : (
@@ -225,7 +241,24 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <span style={{ fontSize: '20px' }}>{profile.icon}</span>
+                  {profile.id === 'osdu' ? (
+                    <div style={{
+                      display: 'flex', flexDirection: 'column', alignItems: 'center',
+                      gap: '2px', flexShrink: 0, opacity: isUnavailable ? 0.5 : 1,
+                      minWidth: '56px',
+                    }}>
+                      <img
+                        src="/edi-logo.png"
+                        alt="AWS EDI"
+                        style={{ height: '40px' }}
+                      />
+                      <span style={{ fontSize: '9px', fontWeight: 600, color: '#9ca3af', letterSpacing: '0.5px' }}>
+                        AWS EDI
+                      </span>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: '20px' }}>{profile.icon}</span>
+                  )}
                   <div style={{ flex: 1 }}>
                     <div style={{
                       display: 'flex',
@@ -238,7 +271,7 @@ export const VDSProfileSelector: React.FC<VDSProfileSelectorProps> = ({ onProfil
                         fontWeight: 500,
                         color: isActive ? '#1976d2' : isUnavailable ? '#6b7280' : '#cedfe7'
                       }}>
-                        {profile.name}
+                        {profile.id === 'osdu' ? '' : profile.name}
                       </span>
                       {isActive && (
                         <span style={{ fontSize: '12px', color: '#4caf50' }}>✓</span>

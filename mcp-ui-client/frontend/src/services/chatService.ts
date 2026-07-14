@@ -20,9 +20,10 @@ export async function sendMessage(
     useTools?: boolean;
     system?: string;
     conversationId?: string;
+    signal?: AbortSignal;
   } = {}
 ): Promise<void> {
-  const { useTools = true, system, conversationId } = options;
+  const { useTools = true, system, conversationId, signal } = options;
 
   const response = await fetch(`${API_URL}/api/chat/message`, {
     method: 'POST',
@@ -36,6 +37,7 @@ export async function sendMessage(
       system,
       conversation_id: conversationId,
     }),
+    signal,
   });
 
   if (!response.ok) {

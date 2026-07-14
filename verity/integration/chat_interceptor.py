@@ -23,6 +23,7 @@ from verity.core.mass_functions import (
     coherence_mass, lateral_continuity_mass,
     spectral_decomp_mass, rms_amplitude_mass, instantaneous_attributes_mass,
     log_curve_quality_mass, well_seismic_tie_mass, formation_top_mass,
+    horizon_consistency_mass,
 )
 from verity.core.templates import get_template
 from verity.persistence.store import PersistenceStore
@@ -91,6 +92,8 @@ _TOOL_TEMPLATE_MAP: Dict[str, str] = {
     "extract_log": "log_extraction",
     "get_formation_tops": "formation_pick",
     "compute_well_tie": "well_seismic_tie",
+    "track_horizon": "horizon_validation",
+    "confirm_formation_tops": "formation_pick",
     "osdu_list_wells": "metadata_query",
     "osdu_get_well_info": "metadata_query",       # returns well metadata (name, location, tops), not log curves
     "osdu_get_well_logs": "log_extraction",
@@ -101,11 +104,89 @@ _TOOL_TEMPLATE_MAP: Dict[str, str] = {
     "agent_resume": "metadata_query",
 }
 
+# ---------------------------------------------------------------------------
+# Tool intent classification: discovery (display) vs analysis (interpretation)
+# Used by validation gating to skip VERITY for pure display responses.
+# Default for unknown tools: "analysis" (conservative — validate when uncertain).
+# ---------------------------------------------------------------------------
+
+_TOOL_INTENT: Dict[str, str] = {
+    # Discovery — image display, metadata lookup, search results.
+    # These show data without producing quantitative subsurface measurements.
+    "get_inline": "discovery",
+    "get_crossline": "discovery",
+    "get_timeslice": "discovery",
+    "extract_inline": "discovery",
+    "extract_crossline": "discovery",
+    "extract_inline_image": "discovery",
+    "extract_crossline_image": "discovery",
+    "extract_timeslice_image": "discovery",
+    "extract_volume_subset": "discovery",
+    "agent_start_extraction": "discovery",
+    "agent_get_status": "discovery",
+    "agent_pause": "discovery",
+    "agent_resume": "discovery",
+    "get_survey_metadata": "discovery",
+    "get_survey_info": "discovery",
+    "search_surveys": "discovery",
+    "get_survey_stats": "discovery",
+    "get_facets": "discovery",
+    "get_cache_stats": "discovery",
+    "survey_discovery": "discovery",
+    "osdu_search_surveys": "discovery",
+    "osdu_search_records": "discovery",
+    "osdu_get_record": "discovery",
+    "osdu_list_subprojects": "discovery",
+    "osdu_list_datasets": "discovery",
+    "verify_spatial_coordinates": "discovery",
+    "validate_vds_metadata": "discovery",
+    "osdu_list_wells": "discovery",
+    "osdu_get_well_info": "discovery",
+    "osdu_get_well_checkshots": "discovery",
+    # Data retrieval — returns raw subsurface data (logs, tops, traces).
+    # The data itself is not a claim. It becomes evidence only when Claude
+    # uses it in an interpretive response, which is caught by response
+    # validation (should_validate checks interpretive language).
+    "extract_trace_at_well": "discovery",
+    "agent_get_results": "discovery",
+    "get_well_log": "discovery",
+    "extract_log": "discovery",
+    "get_formation_tops": "discovery",
+    "osdu_get_well_logs": "discovery",
+    # Analysis — compute tools that derive new measurements.
+    # These produce quantitative results that directly support claims.
+    "extract_window": "analysis",
+    "compute_amplitude_stats": "analysis",
+    "get_statistics": "analysis",
+    "compute_global_stats": "analysis",
+    "validate_extracted_statistics": "analysis",
+    "check_statistical_consistency": "analysis",
+    "compute_lateral_continuity": "analysis",
+    "compute_coherence": "analysis",
+    "compute_snr": "analysis",
+    "compute_spectral_decomp": "analysis",
+    "compute_rms_amplitude": "analysis",
+    "compute_instantaneous_attributes": "analysis",
+    "detect_outliers": "analysis",
+    "compute_well_tie": "analysis",
+    "track_horizon": "analysis",
+    "confirm_formation_tops": "analysis",
+}
+
+
+def get_tool_intent(tool_name: str) -> str:
+    """Return 'discovery' or 'analysis' for a tool.
+
+    Unknown tools default to 'analysis' (conservative — triggers validation).
+    """
+    return _TOOL_INTENT.get(tool_name, "analysis")
+
+
 # Well-related tools (for tracking well_data_refs in context)
 _WELL_TOOLS = {
     "get_well_log", "extract_log", "get_formation_tops", "compute_well_tie",
-    "extract_trace_at_well", "osdu_get_well_info", "osdu_get_well_logs",
-    "osdu_get_well_checkshots", "osdu_list_wells",
+    "confirm_formation_tops", "extract_trace_at_well", "osdu_get_well_info",
+    "osdu_get_well_logs", "osdu_get_well_checkshots", "osdu_list_wells",
 }
 
 
@@ -303,6 +384,7 @@ def _extract_stats(tool_result: Any) -> dict:
             "anomaly_mean", "background_mean", "background_std",
             "null_ratio", "value_range", "sampling_interval",
             "correlation_coefficient", "time_shift_ms",
+            "residual_ms", "coverage",
             "num_confirming_curves", "pick_method",
             "contrast_ratio",
             # Phase 4: Advanced seismic attributes
@@ -514,6 +596,12 @@ def _compute_mass(template_id: str, stats: dict, config: ThresholdConfig) -> Mas
             if cc is not None and ts is not None:
                 return well_seismic_tie_mass(float(cc), float(ts), config)
 
+        elif template_id == "horizon_validation":
+            rm = stats.get("residual_ms")
+            cov = stats.get("coverage")
+            if rm is not None and cov is not None:
+                return horizon_consistency_mass(float(rm), float(cov), config)
+
         elif template_id == "formation_pick":
             nc = stats.get("num_confirming_curves")
             pm = stats.get("pick_method", "auto")
@@ -565,6 +653,7 @@ class ChatInterceptor:
         self._store = store
         self._sync_adapter = sync_adapter
         self._dags: Dict[str, ActivityDAG] = {}
+        self._sync_failures: Dict[str, str] = {}  # node_id → error message
         self._tool_calls: Dict[str, List[str]] = defaultdict(list)  # session → tool names
         self._well_refs: Dict[str, List[str]] = defaultdict(list)  # session → well refs
         # DAG edge tracking: session → {survey_id → metadata_node_id}
@@ -575,6 +664,16 @@ class ChatInterceptor:
         self._last_extraction_id: Dict[str, str] = {}
         # session → all evidence node ids (extractions + attributes with real mass)
         self._evidence_nodes: Dict[str, List[str]] = defaultdict(list)
+        # session → tool-node ids that became roots (parent_ids==[]) since last interpretation.
+        # Consumed by validation_pipeline to wire them under the operator_query root.
+        self._current_turn_new_roots: Dict[str, List[str]] = defaultdict(list)
+        # session → turn counter. Incremented each time validation_pipeline
+        # creates a new operator_query node, so queries can be labeled 1, 2, 3.
+        self._turn_counter: Dict[str, int] = defaultdict(int)
+        # session → current turn's operator_query node id. Reused across
+        # remediation retries so a single user question produces exactly
+        # one op_query root, even if validate() runs multiple times.
+        self._current_turn_op_id: Dict[str, Optional[str]] = {}
 
     def on_tool_call(
         self,
@@ -590,8 +689,15 @@ class ChatInterceptor:
 
         # Extract stats and compute mass
         stats = _extract_stats(tool_result)
-        mass = _compute_mass(template_id, stats, self._config)
-        diagnostics = _compute_mass_diagnostics(template_id, stats, self._config)
+        intent = get_tool_intent(tool_name)
+        if intent == "discovery":
+            # Discovery tools record lineage but produce zero belief.
+            # Viewing data is not evidence — only analysis tools generate belief.
+            mass = _PASSTHROUGH_MASS
+            diagnostics = {"intent": "discovery", "mass_override": "passthrough"}
+        else:
+            mass = _compute_mass(template_id, stats, self._config)
+            diagnostics = _compute_mass_diagnostics(template_id, stats, self._config)
 
         # Determine parent IDs based on data dependencies
         survey_id = _get_survey_id(tool_input, tool_result)
@@ -650,6 +756,11 @@ class ChatInterceptor:
         # Track node for future edge resolution
         self._track_node(session_id, node_id, template_id, survey_id, mass)
 
+        # Track root tool nodes for this turn — validation_pipeline will
+        # wire them under the operator_query root at interpretation time.
+        if not parent_ids:
+            self._current_turn_new_roots[session_id].append(node_id)
+
         # Persist to store (write-through)
         if self._store is not None:
             self._store.save_node(ai)
@@ -691,9 +802,10 @@ class ChatInterceptor:
         from verity.core.mass_functions import formation_top_mass
 
         pick_template = get_template("formation_pick")
-        # num_confirming_curves=0: picks from OSDU, not yet confirmed
-        # against log curves in this session.
-        mass = formation_top_mass(num_confirming_curves=0, pick_method="auto")
+        # Passthrough: picks retrieved from OSDU are discovery, not analysis.
+        # They become evidence only when confirm_formation_tops runs
+        # multi-curve gradient analysis against actual log curves.
+        mass = _PASSTHROUGH_MASS
 
         fp_id = str(uuid.uuid4())
         fp_node = ActivityInstance(
@@ -713,20 +825,14 @@ class ChatInterceptor:
                 "_diagnostics": {
                     "template": "formation_pick",
                     "inputs": {
-                        "num_confirming_curves": 0,
-                        "pick_method": "auto",
                         "num_tops_from_osdu": num_tops,
                     },
                     "steps": [
-                        f"{num_tops} formation tops from OSDU marker set",
-                        "No log curve confirmation yet (num_confirming_curves=0)",
-                        "Auto picks from OSDU (method_factor=0.9)",
+                        f"{num_tops} formation tops retrieved from OSDU marker set",
+                        "Discovery only — passthrough mass (no belief contribution)",
+                        "Run confirm_formation_tops to validate picks against log curves",
                     ],
-                    "result": f"Support={mass.m_h:.3f}, Doubt={mass.m_not_h:.3f}, Uncertainty={mass.m_theta:.3f}",
-                },
-                "_extracted_stats": {
-                    "num_confirming_curves": 0,
-                    "pick_method": "auto",
+                    "result": "Passthrough (discovery)",
                 },
             },
             validation=_EMPTY_VALIDATION,
@@ -746,6 +852,9 @@ class ChatInterceptor:
             self._store.save_node(fp_node)
             self._store.save_edge(parent_id, fp_id, session_id)
 
+        if self._sync_adapter is not None:
+            self._fire_and_forget_sync(fp_node)
+
     def get_dag(self, session_id: str) -> ActivityDAG:
         """Return the current DAG for a session (creates empty if missing)."""
         return self._ensure_dag(session_id)
@@ -753,6 +862,40 @@ class ChatInterceptor:
     def get_evidence_node_ids(self, session_id: str) -> List[str]:
         """Return IDs of all evidence nodes (extractions + attributes with mass) in a session."""
         return list(self._evidence_nodes.get(session_id, []))
+
+    def consume_current_turn_new_roots(self, session_id: str) -> List[str]:
+        """Return and clear the list of tool-node roots created during the current turn.
+
+        Called by validation_pipeline once per turn. Any tool node recorded here
+        had no parent at creation time (metadata_query at root, or an orphan
+        fallback), and should be wired as a child of the operator_query node
+        so every lineage chain traces back to the operator's question.
+        """
+        ids = list(self._current_turn_new_roots.get(session_id, []))
+        self._current_turn_new_roots[session_id] = []
+        return ids
+
+    def next_turn_number(self, session_id: str) -> int:
+        """Increment and return the turn number for this session.
+
+        Used by validation_pipeline to label operator_query nodes "Query 1",
+        "Query 2", etc. so the visual order of turns in the DAG is obvious.
+        """
+        self._turn_counter[session_id] += 1
+        return self._turn_counter[session_id]
+
+    def set_current_turn_op_id(self, session_id: str, op_id: str) -> None:
+        """Record the op_query node id for the current user turn.
+
+        Used so that remediation retries (which call validate() again for the
+        same user question) reuse the same op_query root instead of creating
+        a new one per retry.
+        """
+        self._current_turn_op_id[session_id] = op_id
+
+    def get_current_turn_op_id(self, session_id: str) -> Optional[str]:
+        """Return the op_query node id for the current turn, or None."""
+        return self._current_turn_op_id.get(session_id)
 
     def reset_session(self, session_id: str) -> None:
         """Clear all state for a session, starting a fresh DAG."""
@@ -763,10 +906,23 @@ class ChatInterceptor:
         self._extraction_nodes.pop(session_id, None)
         self._last_extraction_id.pop(session_id, None)
         self._evidence_nodes.pop(session_id, None)
+        self._current_turn_new_roots.pop(session_id, None)
+        self._turn_counter.pop(session_id, None)
+        self._current_turn_op_id.pop(session_id, None)
 
         # Reset OSDU ID mapping on the sync adapter
         if self._sync_adapter is not None and hasattr(self._sync_adapter, '_verity_to_osdu_ids'):
             self._sync_adapter._verity_to_osdu_ids.clear()
+
+    def clear_all_sessions(self) -> None:
+        """Clear all session DAGs and associated state."""
+        self._dags.clear()
+        self._tool_calls.clear()
+        self._well_refs.clear()
+        self._metadata_nodes.clear()
+        self._extraction_nodes.clear()
+        self._last_extraction_id.clear()
+        self._evidence_nodes.clear()
 
     def get_session_context(self, session_id: str) -> dict:
         """Return context dict for rule engine evaluation."""
@@ -876,7 +1032,7 @@ class ChatInterceptor:
 
         If a running event loop exists (FastAPI), schedules the async sync
         as a task on that loop. Otherwise falls back to a background thread.
-        Errors are logged, never raised.
+        Errors are logged and recorded in _sync_failures, never raised.
         """
         import asyncio
         import logging
@@ -892,6 +1048,7 @@ class ChatInterceptor:
                     try:
                         await self._sync_adapter._async_sync_node(activity)
                     except Exception as e:
+                        self._sync_failures[activity.id] = str(e)
                         _logger.warning(
                             f"OSDU sync failed for {activity.id} (non-blocking): {e}"
                         )
@@ -907,11 +1064,16 @@ class ChatInterceptor:
             try:
                 self._sync_adapter.sync_node(activity)
             except Exception as e:
+                self._sync_failures[activity.id] = str(e)
                 _logger.warning(
                     f"OSDU sync failed for {activity.id} (non-blocking): {e}"
                 )
 
         threading.Thread(target=_do_sync, daemon=True).start()
+
+    def get_sync_failure(self, node_id: str) -> Optional[str]:
+        """Return sync error message for a node, or None if no failure."""
+        return self._sync_failures.get(node_id)
 
     def _ensure_dag(self, session_id: str) -> ActivityDAG:
         if session_id not in self._dags:

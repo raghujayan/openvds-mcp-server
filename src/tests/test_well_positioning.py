@@ -74,3 +74,29 @@ class TestXYToInlineCrossline:
         assert hasattr(pos, 'inline')
         assert hasattr(pos, 'crossline')
         assert hasattr(pos, 'inside_survey')
+
+
+class TestComputeWellSurveyPositionSignature:
+    """Verify compute_well_survey_position accepts the correct parameter names.
+    Regression: compute_well_tie called it with (latitude=, longitude=, survey_id=,
+    vds_client=) but the actual signature is (well_lat, well_lon, vds_handle, crs_extractor)."""
+
+    def test_accepts_positional_args(self):
+        """Function signature must accept (well_lat, well_lon, vds_handle, crs_extractor)."""
+        import inspect
+        from well_positioning import compute_well_survey_position
+        sig = inspect.signature(compute_well_survey_position)
+        param_names = list(sig.parameters.keys())
+        assert param_names[0] == "well_lat"
+        assert param_names[1] == "well_lon"
+        assert param_names[2] == "vds_handle"
+        assert param_names[3] == "crs_extractor"
+
+    def test_rejects_old_keyword_args(self):
+        """Must NOT accept the old keywords (latitude, longitude, survey_id, vds_client)."""
+        from well_positioning import compute_well_survey_position
+        with pytest.raises(TypeError, match="unexpected keyword argument"):
+            compute_well_survey_position(
+                latitude=58.0, longitude=1.8,
+                survey_id="test", vds_client=None,
+            )

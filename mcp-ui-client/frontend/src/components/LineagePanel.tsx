@@ -8,7 +8,7 @@
  * Plus OSDU Activity tab (unchanged).
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { X, RefreshCw, RotateCcw, ChevronDown, ChevronRight, Monitor, Cloud, Rocket, Info } from 'lucide-react';
 import {
   ReactFlow,
@@ -34,6 +34,7 @@ interface LineagePanelProps {
   onClose: () => void;
   panelWidth?: number;
   conversationId: string;
+  liveData?: LineageData | null;
 }
 
 type PanelTab = 'verity' | 'osdu';
@@ -41,6 +42,7 @@ type ViewMode = 'summary' | 'technical';
 
 // Template -> display color mapping
 const TEMPLATE_COLORS: Record<string, string> = {
+  operator_query: '#7dd3fc',
   metadata_query: '#6b7280',
   seismic_extraction: '#3b82f6',
   amplitude_analysis: '#8b5cf6',
@@ -62,11 +64,12 @@ const GROUP_LABELS: Record<string, string> = {
   well_data: 'Well',
   well_tie: 'Tie',
   interpretation: 'Interp',
-  external: 'External',
+  external: 'Operator',
 };
 
 // Category badge colors
 const CATEGORY_COLORS: Record<string, string> = {
+  'Operator': '#7dd3fc',
   'Seismic Data': '#3b82f6',
   'Quality Check': '#f59e0b',
   'Well Data': '#10b981',
@@ -86,20 +89,47 @@ function getConfidenceLevel(belief: number): { label: string; color: string } {
 
 function Tooltip({ text, children }: { text: string; children: React.ReactNode }) {
   const [show, setShow] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const [align, setAlign] = useState<'center' | 'left' | 'right'>('center');
+
+  const handleEnter = () => {
+    setShow(true);
+    // Decide alignment based on position within the panel
+    if (ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      const parentPanel = ref.current.closest('[data-lineage-panel]');
+      if (parentPanel) {
+        const panelRect = parentPanel.getBoundingClientRect();
+        const spaceLeft = rect.left - panelRect.left;
+        const spaceRight = panelRect.right - rect.right;
+        if (spaceLeft < 100) setAlign('left');
+        else if (spaceRight < 100) setAlign('right');
+        else setAlign('center');
+      }
+    }
+  };
+
+  const positionStyle = align === 'left'
+    ? { left: 0 }
+    : align === 'right'
+    ? { right: 0 }
+    : { left: '50%', transform: 'translateX(-50%)' };
+
   return (
     <div
+      ref={ref}
       style={{ position: 'relative', display: 'inline-flex' }}
-      onMouseEnter={() => setShow(true)}
+      onMouseEnter={handleEnter}
       onMouseLeave={() => setShow(false)}
     >
       {children}
       {show && (
         <div style={{
-          position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)',
+          position: 'absolute', bottom: '100%', ...positionStyle,
           marginBottom: '6px', padding: '8px 12px', backgroundColor: '#1e2530',
           border: '1px solid #3a4149', borderRadius: '6px', fontSize: '11px',
           color: '#b1bac4', maxWidth: '280px', width: 'max-content', zIndex: 100,
-          lineHeight: '1.4', pointerEvents: 'none',
+          lineHeight: '1.4', pointerEvents: 'none', whiteSpace: 'pre-line',
         }}>
           {text}
         </div>
@@ -118,17 +148,12 @@ function ConfidenceRangeBar({ belief, plausibility }: { belief: number; plausibi
   const plPct = Math.round(plausibility * 100);
 
   return (
-    <Tooltip text="The shaded region shows the confidence range. Left edge: minimum supported confidence. Right edge: maximum possible with current evidence. The gap is uncertainty that more data could resolve.">
+    <Tooltip text="Evidence Support: how well the measured data backs this interpretation. Two things are graded — whether the underlying tool outputs cross quality thresholds, and whether the interpretation's claims stay within what those numbers permit. If the AI overstates what the data shows, this number drops. Left edge is the minimum support; right edge is the maximum possible if remaining uncertainty breaks favorably; the gap is value of additional data.">
       <div style={{ width: '100%' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
           <span style={{ fontSize: '20px', fontWeight: 700, color: level.color, fontFamily: 'monospace' }}>
-            Confidence: {belPct}%
+            Evidence Support:&nbsp; {belPct}% &mdash; {plPct}%
           </span>
-          <Tooltip text={`Up to ${plPct}% with available evidence`}>
-            <span style={{ fontSize: '12px', color: '#6b7280', alignSelf: 'flex-end' }}>
-              up to {plPct}%
-            </span>
-          </Tooltip>
         </div>
         <div style={{
           width: '100%', height: '12px', backgroundColor: '#1e2530',
@@ -160,20 +185,36 @@ function SourceAgreementBadge({ badge }: { badge?: ConflictBadge }) {
     red: { bg: '#ef444422', fg: '#ef4444' },
   };
   const c = colors[badge.level] || colors.green;
-  const tooltips: Record<string, string> = {
+
+  // Build tooltip: generic explanation + specific conflict detail if available
+  const baseTooltips: Record<string, string> = {
     green: 'All evidence sources (seismic, well data, attributes) point in the same direction.',
-    yellow: 'Some evidence sources give conflicting signals. Expand details for more.',
+    yellow: 'Some evidence sources give conflicting signals.',
     red: 'Evidence sources significantly conflict. Interpretation may be unreliable.',
   };
+  let tooltipText = baseTooltips[badge.level] || '';
+  if (badge.detail) {
+    tooltipText += `\n\nConflict: ${badge.detail}`;
+  }
 
   return (
-    <Tooltip text={tooltips[badge.level] || ''}>
-      <span style={{
-        fontSize: '12px', padding: '4px 10px', borderRadius: '12px',
-        backgroundColor: c.bg, color: c.fg, fontWeight: 600,
-      }}>
-        {badge.label}
-      </span>
+    <Tooltip text={tooltipText}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
+        <span style={{
+          fontSize: '12px', padding: '4px 10px', borderRadius: '12px',
+          backgroundColor: c.bg, color: c.fg, fontWeight: 600,
+        }}>
+          {badge.label}
+        </span>
+        {badge.detail && (
+          <span style={{
+            fontSize: '11px', color: c.fg, opacity: 0.9,
+            paddingLeft: '4px', lineHeight: '1.4',
+          }}>
+            {badge.detail}
+          </span>
+        )}
+      </div>
     </Tooltip>
   );
 }
@@ -520,15 +561,15 @@ function DAGFlowNode({ data }: { data: any }) {
       maxWidth: '240px',
     }}>
       <Handle type="target" position={Position.Top} style={{ background: '#6b7280' }} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
         <div style={{
           width: '8px', height: '8px', borderRadius: '50%',
-          backgroundColor: color, flexShrink: 0,
+          backgroundColor: color, flexShrink: 0, marginTop: '5px',
         }} />
         <div style={{
           fontSize: '12px', fontWeight: 600, color: '#cedfe7',
-          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-          flex: 1,
+          whiteSpace: 'normal', wordBreak: 'break-word',
+          lineHeight: 1.3, flex: 1,
         }}>
           {node.name}
         </div>
@@ -767,9 +808,9 @@ function layoutDAG(
   }
 
   const NODE_WIDTH = 220;
-  const NODE_HEIGHT = 60;
+  const NODE_HEIGHT = 80;
   const H_GAP = 40;
-  const V_GAP = 80;
+  const V_GAP = 96;
 
   const flowNodes: Node[] = [];
   const maxLayers = Math.max(...Object.keys(layerGroups).map(Number), 0);
@@ -850,12 +891,11 @@ function AuditorView({
     <>
       {/* Technical summary cards */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
-        <SummaryCard label="Belief" value={`${(belief * 100).toFixed(1)}%`} color={level.color} />
-        <SummaryCard label="Plausibility" value={`${((summary.plausibility ?? 0) * 100).toFixed(1)}%`} color="#3b82f6" />
+        <SummaryCard label="Evidence Support" value={`${(belief * 100).toFixed(0)}% \u2014 ${((summary.plausibility ?? 0) * 100).toFixed(0)}%`} color={level.color} />
         <SummaryCard
           label="Conflict"
           value={(summary.conflict_k ?? 0).toFixed(3)}
-          subtext={(summary.conflict_k ?? 0) >= 0.15 ? 'Sources disagree' : 'Sources agree'}
+          subtext={summary.conflict_badge?.detail || ((summary.conflict_k ?? 0) >= 0.15 ? 'Sources disagree' : 'Sources agree')}
           color={(summary.conflict_k ?? 0) >= 0.15 ? '#f59e0b' : '#22c55e'}
         />
         <SummaryCard
@@ -866,7 +906,7 @@ function AuditorView({
         />
       </div>
 
-      {/* Combined Confidence Bar */}
+      {/* Combined Evidence Support Bar */}
       <div style={{
         backgroundColor: '#2c323a', borderRadius: '8px', padding: '12px 16px',
         marginBottom: '12px', border: '1px solid #3a4149',
@@ -875,7 +915,7 @@ function AuditorView({
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
           marginBottom: '8px',
         }}>
-          <span style={{ fontSize: '12px', color: '#9ca3af' }}>Combined Confidence</span>
+          <span style={{ fontSize: '12px', color: '#9ca3af' }}>Combined Evidence Support</span>
           <span style={{
             fontSize: '13px', fontWeight: 700, color: level.color, fontFamily: 'monospace',
           }}>
@@ -971,6 +1011,7 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
   onClose,
   panelWidth = 50,
   conversationId,
+  liveData,
 }) => {
   const [activeTab, setActiveTab] = useState<PanelTab>('verity');
   const [viewMode, setViewMode] = useState<ViewMode>('summary');
@@ -1013,9 +1054,14 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
     }
   };
 
+  // Use live SSE data when available; fall back to fetch when panel opens idle
   useEffect(() => {
-    if (isOpen) fetchLineage();
-  }, [isOpen, conversationId]);
+    if (liveData) {
+      setLineageData(liveData);
+    } else if (isOpen) {
+      fetchLineage();
+    }
+  }, [isOpen, conversationId, liveData]);
 
   if (!isOpen) return null;
 
@@ -1025,7 +1071,7 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
   const level = getConfidenceLevel(belief);
 
   return (
-    <div style={{
+    <div data-lineage-panel style={{
       position: 'fixed', top: 0, right: 0,
       width: `${panelWidth}%`, height: '100vh',
       backgroundColor: '#1a1f27', borderLeft: '1px solid #3a4149',
@@ -1089,6 +1135,8 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
           </button>
           <button
             onClick={onClose}
+            aria-label="Close lineage panel"
+            title="Close"
             style={{
               padding: '4px', backgroundColor: 'transparent', border: 'none',
               color: '#9ca3af', cursor: 'pointer', borderRadius: '4px',
@@ -1108,6 +1156,8 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
+            aria-label={tab === 'verity' ? 'VERITY tab' : 'AWS EDI tab'}
+            data-testid={tab === 'verity' ? 'lineage-tab-verity' : 'lineage-tab-osdu'}
             style={{
               padding: '10px 16px',
               fontSize: '13px',
@@ -1120,13 +1170,30 @@ export const LineagePanel: React.FC<LineagePanelProps> = ({
               transition: 'all 0.2s',
             }}
           >
-            {tab === 'verity' ? 'VERITY' : 'AWS EDI'}
+            {tab === 'verity' ? (
+              'VERITY'
+            ) : (
+              <span style={{
+                display: 'inline-flex', flexDirection: 'column', alignItems: 'center',
+                gap: '2px', verticalAlign: 'middle',
+              }}>
+                <img
+                  src="/edi-logo.png"
+                  alt="AWS EDI"
+                  title="AWS Energy Data Insights"
+                  style={{ height: '32px' }}
+                />
+                <span style={{ fontSize: '10px', fontWeight: 600, letterSpacing: '0.5px' }}>
+                  AWS EDI
+                </span>
+              </span>
+            )}
           </button>
         ))}
       </div>
 
       {/* Content */}
-      <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
+      <div data-testid="lineage-panel-scroll" style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
         {isLoading && activeTab === 'verity' && (
           <div style={{ textAlign: 'center', padding: '40px', color: '#6b7280' }}>
             Loading lineage...

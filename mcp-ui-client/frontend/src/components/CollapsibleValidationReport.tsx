@@ -89,15 +89,8 @@ export function CollapsibleValidationReport({ content, verdict: _verdict }: Coll
               <span style={{
                 fontSize: '12px', fontFamily: 'monospace', color: confidenceColor, fontWeight: 600,
               }}>
-                Bel: {(scores.belief * 100).toFixed(1)}%
+                {(scores.belief * 100).toFixed(0)}%{scores.plausibility !== null ? ` \u2014 ${(scores.plausibility * 100).toFixed(0)}%` : ''}
               </span>
-              {scores.plausibility !== null && (
-                <span style={{
-                  fontSize: '12px', fontFamily: 'monospace', color: '#3b82f6', fontWeight: 600,
-                }}>
-                  Pl: {(scores.plausibility * 100).toFixed(1)}%
-                </span>
-              )}
               {/* Mini confidence bar */}
               <div style={{
                 width: '60px', height: '6px', backgroundColor: '#1e2530',

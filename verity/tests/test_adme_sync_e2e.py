@@ -113,7 +113,8 @@ class TestADMESyncE2E:
             # Verify VERITY extension is populated
             extraction_node = [n for n in osdu_data["nodes"] if n["template_id"] == "seismic_extraction"][0]
             ext = extraction_node["verity_extension"]
-            assert ext["belief"] > 0  # Non-passthrough mass from real stats
+            # get_inline is a discovery tool — passthrough mass (zero belief)
+            assert ext["belief"] == 0.0
             assert ext["session_id"] == session_id
             assert ext["evidence_group"] == "seismic_view"
 

@@ -383,12 +383,12 @@ class TestInterpretationAsValidationGate:
         )
 
     def test_progressive_confidence_monotonic(self):
-        """Adding evidence should never decrease confidence.
+        """Adding analysis evidence should never decrease confidence.
 
-        Simulates Scenario 1: metadata → extraction → SNR.
-        Each step should yield equal or higher belief.
+        Discovery tools (image display) produce zero belief by design.
+        Only analysis tools (well logs, SNR, etc.) increase belief.
         """
-        # Step 1: Metadata only
+        # Step 1: Metadata only (discovery — zero belief)
         ci1 = ChatInterceptor()
         ci1.on_tool_call(
             "osdu_get_well_info", {"well_name": "test"},
@@ -397,22 +397,22 @@ class TestInterpretationAsValidationGate:
         pipeline = ValidationPipeline()
         r1 = pipeline.validate("Well data retrieved.", ci1, "sess-prog")
 
-        # Step 2: Add extraction with real stats
+        # Step 2: Add amplitude analysis (compute tool — produces belief)
         ci1.on_tool_call(
-            "get_inline", {"survey_id": "s1"},
-            {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}},
+            "extract_window", {"survey_id": "s1"},
+            {"contrast_ratio": 3.5, "anomaly_mean": 0.5, "background_mean": 0.1, "background_std": 0.1},
             "sess-prog",
         )
-        r2 = pipeline.validate("Seismic data extracted from inline.", ci1, "sess-prog")
+        r2 = pipeline.validate("Amplitude analysis complete.", ci1, "sess-prog")
 
-        # Step 3: Add SNR computation
+        # Step 3: Add SNR computation (compute tool — increases belief)
         ci1.on_tool_call(
             "compute_snr", {}, {"snr_db": 18.0}, "sess-prog",
         )
         r3 = pipeline.validate("SNR computed at 18 dB, good quality.", ci1, "sess-prog")
 
         assert r2.belief > r1.belief, (
-            f"Adding extraction should increase belief: r1={r1.belief:.1%} → r2={r2.belief:.1%}"
+            f"Adding amplitude analysis should increase belief: r1={r1.belief:.1%} → r2={r2.belief:.1%}"
         )
         assert r3.belief > r2.belief, (
             f"Adding SNR should increase belief: r2={r2.belief:.1%} → r3={r3.belief:.1%}"

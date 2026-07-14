@@ -120,21 +120,22 @@ class TestTemplateRegistry:
             get_template("nonexistent_template")
 
     def test_list_templates_count(self):
-        """All 16 templates registered (13 original + 3 Phase 4)."""
+        """All 18 templates registered (13 original + 3 Phase 4 + operator_query + horizon_validation)."""
         from verity.core.templates import list_templates
 
         templates = list_templates()
-        assert len(templates) == 16
+        assert len(templates) == 18
 
     def test_list_templates_ids(self):
         from verity.core.templates import list_templates
 
         ids = {t.template_id for t in list_templates()}
         expected = {
+            "operator_query",
             "metadata_query", "seismic_extraction", "amplitude_analysis",
             "spatial_analysis", "coherence_check", "snr_computation",
             "spectral_decomposition", "rms_amplitude", "instantaneous_attributes",
-            "log_extraction", "well_seismic_tie", "formation_pick",
+            "log_extraction", "well_seismic_tie", "horizon_validation", "formation_pick",
             "interpretation", "validation", "remediation", "confidence_score",
         }
         assert ids == expected

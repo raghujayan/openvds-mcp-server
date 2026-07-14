@@ -11,6 +11,7 @@ import {
   createConversation,
   updateConversation,
   deleteConversation,
+  deleteAllConversations,
 } from '../services/conversationService';
 
 interface ConversationSidebarProps {
@@ -19,6 +20,7 @@ interface ConversationSidebarProps {
   onSelectConversation: (id: string) => void;
   onNewConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
+  onDeleteAllConversations: () => void;
 }
 
 export function ConversationSidebar({
@@ -27,12 +29,15 @@ export function ConversationSidebar({
   onSelectConversation,
   onNewConversation,
   onDeleteConversation,
+  onDeleteAllConversations,
 }: ConversationSidebarProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showDeleteAllModal, setShowDeleteAllModal] = useState(false);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
   // Load conversations on mount and when sidebar opens
   useEffect(() => {
@@ -40,6 +45,13 @@ export function ConversationSidebar({
       loadConversations();
     }
   }, [isOpen]);
+
+  // Auto-focus cancel button when modal opens
+  useEffect(() => {
+    if (showDeleteAllModal) {
+      setTimeout(() => cancelBtnRef.current?.focus(), 50);
+    }
+  }, [showDeleteAllModal]);
 
   const loadConversations = async () => {
     try {
@@ -68,6 +80,17 @@ export function ConversationSidebar({
       onDeleteConversation(id);
     } catch (err) {
       console.error('Failed to delete conversation:', err);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    try {
+      await deleteAllConversations();
+      setConversations([]);
+      setShowDeleteAllModal(false);
+      onDeleteAllConversations();
+    } catch (err) {
+      console.error('Failed to delete all conversations:', err);
     }
   };
 
@@ -120,25 +143,59 @@ export function ConversationSidebar({
         <span style={{ color: '#cedfe7', fontSize: '14px', fontWeight: 600 }}>
           Interpretations
         </span>
-        <button
-          onClick={handleNew}
-          style={{
-            padding: '6px 12px',
-            backgroundColor: '#1976d2',
-            border: 'none',
-            borderRadius: '6px',
-            color: '#fff',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            transition: 'background-color 0.2s',
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#1565c0')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#1976d2')}
-          title="Start a new interpretation"
-        >
-          + New
-        </button>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          {conversations.length > 0 && (
+            <button
+              onClick={() => setShowDeleteAllModal(true)}
+              style={{
+                padding: '6px 8px',
+                backgroundColor: 'transparent',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                borderRadius: '6px',
+                color: '#9ca3af',
+                fontSize: '12px',
+                cursor: 'pointer',
+                transition: 'all 0.2s',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.1)';
+                e.currentTarget.style.color = '#ef4444';
+                e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.5)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = '#9ca3af';
+                e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)';
+              }}
+              title="Delete all conversations"
+            >
+              <span style={{ fontSize: '11px' }}>{'\u2715'}</span>
+              All
+            </button>
+          )}
+          <button
+            onClick={handleNew}
+            style={{
+              padding: '6px 12px',
+              backgroundColor: '#1976d2',
+              border: 'none',
+              borderRadius: '6px',
+              color: '#fff',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              transition: 'background-color 0.2s',
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#1565c0')}
+            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#1976d2')}
+            title="Start a new interpretation"
+          >
+            + New
+          </button>
+        </div>
       </div>
 
       {/* Conversation list */}
@@ -331,6 +388,117 @@ export function ConversationSidebar({
           </div>
         ))}
       </div>
+
+      {/* Delete All Confirmation Modal */}
+      {showDeleteAllModal && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+          }}
+          onClick={() => setShowDeleteAllModal(false)}
+        >
+          <div
+            style={{
+              backgroundColor: '#1e2328',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '400px',
+              width: '90%',
+              boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Warning icon */}
+            <div style={{
+              width: '48px',
+              height: '48px',
+              borderRadius: '50%',
+              backgroundColor: 'rgba(239, 68, 68, 0.15)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px',
+              fontSize: '24px',
+            }}>
+              {'\u26A0'}
+            </div>
+
+            <h3 style={{
+              color: '#cedfe7',
+              fontSize: '16px',
+              fontWeight: 600,
+              textAlign: 'center',
+              margin: '0 0 12px',
+            }}>
+              Delete All Conversations
+            </h3>
+
+            <p style={{
+              color: '#9ca3af',
+              fontSize: '13px',
+              lineHeight: '1.5',
+              textAlign: 'center',
+              margin: '0 0 24px',
+            }}>
+              This will permanently remove <strong style={{ color: '#ef4444' }}>{conversations.length} conversation{conversations.length !== 1 ? 's' : ''}</strong> and all associated VERITY lineage data. This action cannot be undone.
+            </p>
+
+            <div style={{
+              display: 'flex',
+              gap: '12px',
+              justifyContent: 'center',
+            }}>
+              <button
+                ref={cancelBtnRef}
+                onClick={() => setShowDeleteAllModal(false)}
+                style={{
+                  padding: '8px 20px',
+                  backgroundColor: '#2c323a',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  borderRadius: '6px',
+                  color: '#cedfe7',
+                  fontSize: '13px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#363d47')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#2c323a')}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteAll}
+                style={{
+                  padding: '8px 20px',
+                  backgroundColor: '#dc2626',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: '#fff',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#b91c1c')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#dc2626')}
+              >
+                Delete All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

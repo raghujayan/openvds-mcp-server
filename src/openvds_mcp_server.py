@@ -324,6 +324,55 @@ class OpenVDSMCPServer:
                     }
                 ),
                 Tool(
+                    name="extract_formation_interval_volume",
+                    description=(
+                        "Crop a seismic survey to a formation interval's Z-window (e.g. the Hugin "
+                        "top–base window from formation_get_interval). Provide the interval's TWT "
+                        "bounds (ms) and/or TVDSS bounds (m); the tool auto-selects time vs depth "
+                        "from the VDS's own vertical axis and refuses to crop on a domain mismatch "
+                        "(it will not silently apply depth metres to a time-domain volume). Returns "
+                        "volume statistics plus the resolved z_window provenance."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier or path to VDS file"
+                            },
+                            "twt_bounds": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "description": "[top, base] two-way time in ms (for a time-domain VDS)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "tvdss_bounds": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "description": "[top, base] TVD sub-sea in m, negative below datum (for a depth-domain VDS)",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "inline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [start, end] inline range; defaults to full survey extent",
+                                "minItems": 2,
+                                "maxItems": 2
+                            },
+                            "crossline_range": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Optional [start, end] crossline range; defaults to full survey extent",
+                                "minItems": 2,
+                                "maxItems": 2
+                            }
+                        },
+                        "required": ["survey_id"]
+                    }
+                ),
+                Tool(
                     name="get_survey_info",
                     description="Get detailed metadata and statistics for a seismic survey",
                     inputSchema={
@@ -1395,6 +1444,46 @@ Example:
                                 "default": 20,
                                 "minimum": 1,
                                 "maximum": 100
+                            },
+                            "twt_window": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                                "description": "Optional [min_ms, max_ms] TWT window to scope the tie to a formation interval (e.g. Hugin top–base, from formation_get_interval). Omit to tie the full overlapping range.",
+                                "minItems": 2,
+                                "maxItems": 2
+                            }
+                        },
+                        "required": ["survey_id", "well_name"]
+                    }
+                ),
+                Tool(
+                    name="track_horizon",
+                    description="[COMPUTE AGENT] Auto-track a seismic horizon from a real formation-top seed and validate it against the well tie. Seeds from the formation marker TWT at the well (MD→TWT via real checkshots), follows the same-polarity amplitude reflector across the real inline section through the well, and returns the tracked horizon, a residual (|horizon TWT at well − seed TWT|), coverage, and a section image with the horizon overlaid. Feeds VERITY horizon_consistency_mass(). Untracked traces are reported as gaps, never interpolated. Execution: 2-5 seconds.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "survey_id": {
+                                "type": "string",
+                                "description": "Survey identifier (VDS path or sd:// URL)"
+                            },
+                            "well_name": {
+                                "type": "string",
+                                "description": "Well providing the seed marker in OSDU (e.g., '15/9-19 A')"
+                            },
+                            "formation_name": {
+                                "type": "string",
+                                "description": "Formation marker to seed from (e.g., 'Hugin Fm. Top'). Matched case-insensitively against the well's markers. Provide this OR seed_twt_ms."
+                            },
+                            "seed_twt_ms": {
+                                "type": "number",
+                                "description": "Explicit seed TWT in ms (overrides formation_name lookup). Use when the seed TWT is already known (e.g., from compute_well_tie)."
+                            },
+                            "search_radius_ms": {
+                                "type": "number",
+                                "description": "Half-window in ms for snapping the seed and following the reflector trace-to-trace (default: 12).",
+                                "default": 12.0,
+                                "minimum": 2.0,
+                                "maximum": 50.0
                             }
                         },
                         "required": ["survey_id", "well_name"]
@@ -1402,13 +1491,17 @@ Example:
                 ),
                 Tool(
                     name="confirm_formation_tops",
-                    description="[COMPUTE AGENT] Confirm formation top picks using multi-curve gradient analysis. For each formation top, checks how many log curves show a character change at the pick depth. Returns num_confirming_curves and pick_method per top, feeding into VERITY formation_top_mass(). Execution: 1-2 seconds.",
+                    description="[COMPUTE AGENT] Confirm formation top picks using multi-curve gradient analysis. For each formation top, checks how many log curves show a character change at the pick depth. Returns num_confirming_curves and pick_method per top, feeding into VERITY formation_top_mass(). Supports cross-well confirmation: formation tops from well_name, log curves from log_well_name (e.g., tops from F-11 B, logs from sidetrack F-11 T2). Execution: 1-2 seconds.",
                     inputSchema={
                         "type": "object",
                         "properties": {
                             "well_name": {
                                 "type": "string",
-                                "description": "Well name in OSDU (e.g., '15/9-F-11 B')"
+                                "description": "Well with formation tops in OSDU (e.g., '15/9-F-11 B')"
+                            },
+                            "log_well_name": {
+                                "type": "string",
+                                "description": "Well to fetch log curves from, if different from well_name (e.g., '15/9-F-11 T2' sidetrack with DT). Defaults to well_name.",
                             },
                             "curve_names": {
                                 "type": "array",
@@ -1679,6 +1772,14 @@ Returns both the raw trace data and a PNG visualization.""",
                         arguments["inline_range"],
                         arguments["crossline_range"],
                         arguments.get("sample_range")
+                    )
+                elif name == "extract_formation_interval_volume":
+                    result = await self.vds_client.extract_interval_volume(
+                        arguments["survey_id"],
+                        twt_bounds=arguments.get("twt_bounds"),
+                        tvdss_bounds=arguments.get("tvdss_bounds"),
+                        inline_range=arguments.get("inline_range"),
+                        crossline_range=arguments.get("crossline_range"),
                     )
                 elif name == "get_survey_info":
                     result = await self.vds_client.get_survey_metadata(
@@ -2390,6 +2491,7 @@ Returns both the raw trace data and a PNG visualization.""",
                     well_name = arguments["well_name"]
                     wavelet_freq_hz = arguments.get("wavelet_freq_hz", 25.0)
                     max_shift_samples = arguments.get("max_shift_samples", 20)
+                    twt_window = arguments.get("twt_window")
 
                     async with httpx.AsyncClient(timeout=30.0) as client:
                         # Fetch DT + RHOB logs
@@ -2417,13 +2519,36 @@ Returns both the raw trace data and a PNG visualization.""",
                     cs_twt = np.array([c["twt"] for c in checkshots])
 
                     curves = log_data["curves"]
-                    depth = np.array(curves["DEPTH"])
-                    dt_values = np.array(curves["DT"])
-                    rhob_values = np.array(curves["RHOB"])
+                    depth = np.array(curves["DEPTH"], dtype=np.float64)
+                    dt_raw = np.array(curves["DT"], dtype=np.float64)
+                    rhob_raw = np.array(curves["RHOB"], dtype=np.float64)
 
-                    # Interpolate MD → TWT
+                    # Restrict to the depth window where BOTH DT and RHOB
+                    # have valid measurements.  Petrophysical logs typically
+                    # cover only the logged interval (e.g. deeper section);
+                    # the shallow section will be NaN.  Passing NaN to
+                    # np.interp would corrupt the entire tie.
+                    valid_mask = ~np.isnan(dt_raw) & ~np.isnan(rhob_raw)
+                    n_valid = int(valid_mask.sum())
+                    if n_valid == 0:
+                        return [TextContent(type="text", text=json.dumps({
+                            "error": f"No overlapping valid DT+RHOB data for {well_name}. "
+                                     f"DT has {int((~np.isnan(dt_raw)).sum())} valid samples, "
+                                     f"RHOB has {int((~np.isnan(rhob_raw)).sum())} valid samples, "
+                                     f"but none overlap."
+                        }))]
+
+                    depth = depth[valid_mask]
+                    dt_values = dt_raw[valid_mask]
+                    rhob_values = rhob_raw[valid_mask]
+
+                    valid_md_range = [float(depth[0]), float(depth[-1])]
+
+                    # Interpolate MD → TWT (only for valid-data depth range)
                     sonic_twt = np.interp(depth, cs_md, cs_twt)
                     density_twt = sonic_twt  # same depth axis
+
+                    valid_twt_range = [float(sonic_twt[0]), float(sonic_twt[-1])]
 
                     # Extract seismic trace at well location
                     from well_positioning import compute_well_survey_position
@@ -2441,25 +2566,31 @@ Returns both the raw trace data and a PNG visualization.""",
                         return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' not found in OSDU"}))]
 
                     well = well_list["wells"][0]
+                    vds_handle = self.vds_client._get_vds_handle(survey_id)
+                    if not vds_handle:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Cannot open VDS for {survey_id}"}))]
+
                     well_pos = compute_well_survey_position(
-                        latitude=well["latitude"],
-                        longitude=well["longitude"],
-                        survey_id=survey_id,
-                        vds_client=self.vds_client,
+                        well["latitude"], well["longitude"],
+                        vds_handle,
+                        crs_extractor=lambda h: self.vds_client.extract_crs_from_vds(h),
                     )
+                    if not well_pos:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Cannot compute well position (VDS may lack CRS metadata)"}))]
 
                     if not well_pos.inside_survey:
                         return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' is outside survey bounds"}))]
 
                     trace_result = await self.vds_client.extract_trace(
-                        survey_id=survey_id,
-                        inline_number=well_pos.inline,
-                        crossline_number=well_pos.crossline,
+                        survey_id, well_pos.inline, well_pos.crossline,
                     )
-                    seismic_trace = np.array(trace_result["trace"])
+                    if "error" in trace_result:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Trace extraction failed: {trace_result['error']}"}))]
+
+                    seismic_trace = np.array(trace_result["amplitudes"])
                     # Build TWT axis from VDS metadata
                     sample_start = trace_result.get("sample_start", 0)
-                    sample_step = trace_result.get("sample_step", 4)
+                    sample_step = trace_result.get("sample_interval", 4)
                     seismic_twt = np.arange(len(seismic_trace)) * sample_step + sample_start
 
                     # Run well tie computation
@@ -2472,9 +2603,245 @@ Returns both the raw trace data and a PNG visualization.""",
                         seismic_twt=seismic_twt,
                         wavelet_freq_hz=wavelet_freq_hz,
                         max_shift_samples=max_shift_samples,
+                        twt_window=tuple(twt_window) if twt_window else None,
                     )
                     result["well_name"] = well_name
                     result["well_position"] = {"inline": well_pos.inline, "crossline": well_pos.crossline}
+                    result["data_window"] = {
+                        "valid_md_range": valid_md_range,
+                        "valid_twt_range": valid_twt_range,
+                        "valid_samples": n_valid,
+                        "total_log_samples": len(dt_raw),
+                        "note": (
+                            f"Tie computed over MD {valid_md_range[0]:.0f}-{valid_md_range[1]:.0f}m "
+                            f"(TWT {valid_twt_range[0]:.0f}-{valid_twt_range[1]:.0f}ms) "
+                            f"where both DT and RHOB have measurements. "
+                            f"{len(dt_raw) - n_valid} samples outside this range "
+                            f"had no petrophysical log coverage."
+                        ),
+                    }
+
+                    # Render the tie as a synthetic-vs-seismic wiggle image so
+                    # GeoAgent can show the alignment (Panel 1). Visualizes the
+                    # arrays the agent already produced — no new data (RULE #1).
+                    send_to_claude = arguments.get("send_to_claude", True)
+                    syn = result.get("synthetic_trace") or []
+                    seis = result.get("seismic_trace") or []
+                    if result.get("n_samples", 0) >= 5 and syn and seis:
+                        try:
+                            from seismic_viz import get_visualizer
+                            viz = get_visualizer()
+                            img_bytes = viz.create_well_tie_image(
+                                synthetic_trace=syn,
+                                seismic_trace=seis,
+                                twt_range=result["twt_range"],
+                                well_name=well_name,
+                                correlation_coefficient=result["correlation_coefficient"],
+                                time_shift_ms=result["time_shift_ms"],
+                                wavelet_freq_hz=wavelet_freq_hz,
+                            )
+                            # Keep under the MCP 1MB image limit (no-op when already small).
+                            img_bytes = viz.compress_image(img_bytes, max_size_kb=800)
+                            # Compact metadata — the image carries the trace arrays,
+                            # so we do NOT dump them as text.
+                            metadata = {
+                                "well_name": well_name,
+                                "well_position": result["well_position"],
+                                "correlation_coefficient": result["correlation_coefficient"],
+                                "time_shift_ms": result["time_shift_ms"],
+                                "wavelet_freq_hz": wavelet_freq_hz,
+                                "twt_range": result["twt_range"],
+                                "n_samples": result["n_samples"],
+                                "data_window": result["data_window"],
+                            }
+                            if send_to_claude:
+                                img_format = detect_image_format(img_bytes)
+                                img_base64 = base64.b64encode(img_bytes).decode()
+                                metadata["privacy_notice"] = "✅ Image sent to Anthropic/Claude with user consent"
+                                return [
+                                    ImageContent(type="image", data=img_base64, mimeType=img_format),
+                                    TextContent(type="text", text=json.dumps(metadata, indent=2)),
+                                ]
+                            metadata["privacy_notice"] = "🔒 Image kept local - NOT sent to Anthropic (send_to_claude=false)"
+                            return [TextContent(type="text", text=json.dumps(metadata, indent=2))]
+                        except Exception as e:
+                            logger.warning(f"Well-tie image render failed, returning numeric result: {e}")
+                    # Fall through to text-only result (empty-tie / render-skip cases).
+
+                elif name == "track_horizon":
+                    if not self.agent_manager:
+                        return [TextContent(type="text", text=json.dumps({"error": "Agent manager not initialized"}))]
+                    import httpx
+                    import numpy as np
+                    backend_url = "http://host.docker.internal:8000"
+                    survey_id = arguments["survey_id"]
+                    well_name = arguments["well_name"]
+                    formation_name = arguments.get("formation_name")
+                    seed_twt_ms = arguments.get("seed_twt_ms")
+                    search_radius_ms = arguments.get("search_radius_ms", 12.0)
+                    send_to_claude = arguments.get("send_to_claude", True)
+
+                    if seed_twt_ms is None and not formation_name:
+                        return [TextContent(type="text", text=json.dumps({"error": "Provide either formation_name or seed_twt_ms"}))]
+
+                    # Resolve well position from real CRS.
+                    from well_positioning import compute_well_survey_position
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        well_resp = await client.post(
+                            f"{backend_url}/api/tools/osdu/list-wells",
+                            json={"field_name": well_name, "limit": 1}
+                        )
+                        well_list = well_resp.json()
+                    if not well_list.get("wells"):
+                        return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' not found in OSDU"}))]
+                    well = well_list["wells"][0]
+                    vds_handle = self.vds_client._get_vds_handle(survey_id)
+                    if not vds_handle:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Cannot open VDS for {survey_id}"}))]
+                    well_pos = compute_well_survey_position(
+                        well["latitude"], well["longitude"], vds_handle,
+                        crs_extractor=lambda h: self.vds_client.extract_crs_from_vds(h),
+                    )
+                    if not well_pos:
+                        return [TextContent(type="text", text=json.dumps({"error": "Cannot compute well position (VDS may lack CRS metadata)"}))]
+                    if not well_pos.inside_survey:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Well '{well_name}' is outside survey bounds"}))]
+
+                    # Seed TWT: from the real formation marker (MD→TWT via checkshots) unless explicit.
+                    seed_formation_label = formation_name or "explicit seed"
+                    if seed_twt_ms is None:
+                        from seismic_viz import convert_md_to_twt
+                        async with httpx.AsyncClient(timeout=30.0) as client:
+                            info_data = (await client.post(
+                                f"{backend_url}/api/tools/osdu/get-well-info",
+                                json={"well_name": well_name})).json()
+                            cs_data = (await client.post(
+                                f"{backend_url}/api/tools/osdu/get-well-checkshots",
+                                json={"well_name": well_name})).json()
+                        if info_data.get("error"):
+                            return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch well info: {info_data['error']}"}))]
+                        match = next(
+                            (t for t in info_data.get("formation_tops", [])
+                             if t.get("MarkerMeasuredDepth") is not None
+                             and formation_name.lower() in t.get("MarkerName", "").lower()),
+                            None,
+                        )
+                        if not match:
+                            available = sorted({t.get("MarkerName", "?") for t in info_data.get("formation_tops", [])})
+                            return [TextContent(type="text", text=json.dumps({
+                                "error": f"Formation '{formation_name}' not found in OSDU markers for {well_name}.",
+                                "markers_available_on_this_well": available,
+                                "remedy": (
+                                    "This wellbore may have no marker picks (e.g. a sidetrack drilled for "
+                                    "logging/checkshots only). Re-run track_horizon with a wellbore that has "
+                                    "this marker, or pass seed_twt_ms explicitly (e.g. the formation TWT from "
+                                    "compute_well_tie or formation_get_interval). Do NOT estimate the interval."
+                                ),
+                            }))]
+                        seed_formation_label = match.get("MarkerName")
+                        if cs_data.get("error") or not cs_data.get("checkshots"):
+                            return [TextContent(type="text", text=json.dumps({
+                                "error": f"No checkshots for {well_name} — cannot convert marker MD to TWT.",
+                                "remedy": "Use a wellbore with checkshots, or pass seed_twt_ms explicitly. Do NOT estimate the TWT.",
+                            }))]
+                        checkshots = sorted(cs_data["checkshots"], key=lambda c: c["md"])
+                        seed_twt_ms = convert_md_to_twt(float(match["MarkerMeasuredDepth"]), checkshots)
+                        if seed_twt_ms is None:
+                            return [TextContent(type="text", text=json.dumps({"error": f"Could not convert marker MD to TWT for {well_name}"}))]
+
+                    # Extract the FULL-resolution inline section through the well. Use
+                    # return_array (in-process ndarray) so we are NOT subject to the JSON
+                    # payload cap that limits return_data — full Volve inlines exceed it,
+                    # and we render the section internally rather than sending it to the model.
+                    section_result = await self.vds_client.extract_inline(survey_id, int(round(well_pos.inline)), return_array=True)
+                    if "error" in section_result:
+                        return [TextContent(type="text", text=json.dumps({"error": f"Section extraction failed: {section_result['error']}"}))]
+                    section_arr = section_result.get("data_array")
+                    if section_arr is None:
+                        return [TextContent(type="text", text=json.dumps({"error": "Section data unavailable (no array returned — survey may be in demo mode)"}))]
+
+                    section = np.asarray(section_arr, dtype=float)
+                    xl_min, xl_max = section_result["crossline_range"]
+                    s_start, s_end = section_result["sample_range"]
+                    n_traces, n_samples = section.shape
+                    sample_interval_ms = (s_end - s_start) / (n_samples - 1) if n_samples > 1 else 4.0
+
+                    # Map the well's crossline number → trace index within the section.
+                    if xl_max > xl_min:
+                        seed_trace_idx = int(round((well_pos.crossline - xl_min) / (xl_max - xl_min) * (n_traces - 1)))
+                    else:
+                        seed_trace_idx = 0
+                    seed_trace_idx = int(np.clip(seed_trace_idx, 0, n_traces - 1))
+
+                    marker_twt_input = float(seed_twt_ms)
+                    track = self.agent_manager.horizon_track_agent.track_horizon_2d(
+                        section=section,
+                        sample_start_ms=float(s_start),
+                        sample_interval_ms=float(sample_interval_ms),
+                        seed_trace_idx=seed_trace_idx,
+                        seed_twt_ms=marker_twt_input,
+                        search_radius_ms=float(search_radius_ms),
+                    )
+
+                    # Validation residual: how far the tie/marker prediction sits from the
+                    # actual tracked reflector (snapped seed). Small = horizon ties.
+                    # NOTE: the MCP server returns only measured values. VERITY's
+                    # horizon_consistency_mass() is computed DOWNSTREAM in the backend
+                    # chat_interceptor (which can import verity); the Docker MCP image
+                    # only mounts src/, so verity is intentionally not imported here.
+                    residual_ms = None
+                    if track["coverage"] > 0:
+                        residual_ms = abs(marker_twt_input - track["seed_twt_ms"])
+
+                    result = {
+                        "survey_id": survey_id,
+                        "well_name": well_name,
+                        "formation_name": seed_formation_label,
+                        "inline": well_pos.inline,
+                        "well_crossline": well_pos.crossline,
+                        "marker_twt_ms": marker_twt_input,
+                        "snapped_seed_twt_ms": track["seed_twt_ms"],
+                        "residual_ms": residual_ms,
+                        "polarity": track["polarity"],
+                        "coverage": track["coverage"],
+                        "tracked_count": track["tracked_count"],
+                        "n_traces": n_traces,
+                    }
+
+                    if track["coverage"] > 0:
+                        try:
+                            from seismic_viz import get_visualizer
+                            viz = get_visualizer()
+                            img_bytes = viz.create_horizon_section_image(
+                                data=section,
+                                crossline_range=(xl_min, xl_max),
+                                sample_range=(s_start, s_end),
+                                horizon_twt=track["horizon_twt"],
+                                well_crossline=well_pos.crossline,
+                                seed_twt_ms=track["seed_twt_ms"],
+                                residual_ms=residual_ms if residual_ms is not None else float("nan"),
+                                coverage=track["coverage"],
+                                polarity=track["polarity"],
+                                formation_name=seed_formation_label,
+                                well_name=well_name,
+                            )
+                            # Full-section PNGs can exceed the MCP 1MB image limit — compress
+                            # (PNG optimize → JPEG fallback) like the other section-image tools.
+                            img_bytes = viz.compress_image(img_bytes, max_size_kb=800)
+                            result["image_size_kb"] = round(len(img_bytes) / 1024, 1)
+                            if send_to_claude:
+                                img_format = detect_image_format(img_bytes)
+                                img_base64 = base64.b64encode(img_bytes).decode()
+                                result["privacy_notice"] = "✅ Image sent to Anthropic/Claude with user consent"
+                                return [
+                                    ImageContent(type="image", data=img_base64, mimeType=img_format),
+                                    TextContent(type="text", text=json.dumps(result, indent=2)),
+                                ]
+                            result["privacy_notice"] = "🔒 Image kept local - NOT sent to Anthropic (send_to_claude=false)"
+                            return [TextContent(type="text", text=json.dumps(result, indent=2))]
+                        except Exception as e:
+                            logger.warning(f"Horizon section image render failed, returning numeric result: {e}")
+                    # Fall through to text-only result (no-track / render-skip cases).
 
                 elif name == "confirm_formation_tops":
                     if not self.agent_manager:
@@ -2485,12 +2852,13 @@ Returns both the raw trace data and a PNG visualization.""",
                     import httpx
                     backend_url = "http://host.docker.internal:8000"
                     well_name = arguments["well_name"]
+                    log_well_name = arguments.get("log_well_name", well_name)
                     curve_names = arguments.get("curve_names", ["GR", "RHOB", "DT"])
                     window_m = arguments.get("window_m", 5.0)
                     gradient_threshold_sigma = arguments.get("gradient_threshold_sigma", 2.0)
 
                     async with httpx.AsyncClient(timeout=30.0) as client:
-                        # Fetch formation tops
+                        # Fetch formation tops from well_name
                         info_resp = await client.post(
                             f"{backend_url}/api/tools/osdu/get-well-info",
                             json={"well_name": well_name}
@@ -2509,22 +2877,34 @@ Returns both the raw trace data and a PNG visualization.""",
                             if t.get("MarkerMeasuredDepth") is not None
                         ]
 
-                        # Fetch log curves
+                        # Fetch log curves from log_well_name (may differ from well_name)
                         log_resp = await client.post(
                             f"{backend_url}/api/tools/osdu/get-well-logs",
-                            json={"well_name": well_name, "curves": curve_names}
+                            json={"well_name": log_well_name, "curves": curve_names}
                         )
                         log_data = log_resp.json()
                         if log_data.get("error"):
                             return [TextContent(type="text", text=json.dumps({"error": f"Failed to fetch logs: {log_data['error']}"}))]
 
-                    result = self.agent_manager.formation_top_agent.confirm_formation_tops(
+                    tops_result = self.agent_manager.formation_top_agent.confirm_formation_tops(
                         formation_tops=formation_tops,
                         log_curves=log_data["curves"],
                         window_m=window_m,
                         gradient_threshold_sigma=gradient_threshold_sigma,
                     )
-                    result = {"well_name": well_name, "formation_tops": result, "curves_checked": curve_names}
+                    # Aggregate num_confirming_curves at top level for VERITY
+                    # mass function extraction (_extract_stats looks at top-level keys)
+                    max_confirming = max(
+                        (t.get("num_confirming_curves", 0) for t in tops_result), default=0
+                    )
+                    result = {
+                        "well_name": well_name,
+                        "log_well_name": log_well_name,
+                        "formation_tops": tops_result,
+                        "curves_checked": curve_names,
+                        "num_confirming_curves": max_confirming,
+                        "pick_method": "manual",
+                    }
 
                 # Data Integrity / Validation Tools
                 elif name == "validate_extracted_statistics":

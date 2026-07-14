@@ -1079,6 +1079,181 @@ class SeismicVisualizer:
         plt.close(fig)
         return img_bytes
 
+    def create_well_tie_image(
+        self,
+        synthetic_trace,
+        seismic_trace,
+        twt_range,
+        well_name: str,
+        correlation_coefficient: float,
+        time_shift_ms: float,
+        wavelet_freq_hz: float = 25.0,
+        formation_tops: Optional[List[Dict]] = None,
+    ) -> bytes:
+        """Render a well-to-seismic tie: synthetic vs. real seismic wiggle, aligned.
+
+        Visualizes the arrays the well-tie agent already produced (RULE #1 — no new
+        data). Two panels share an inverted TWT axis; formation tops (if supplied)
+        overlay both as green lines.
+
+        Args:
+            synthetic_trace: Synthetic seismogram amplitudes (from log reflectivity).
+            seismic_trace: Real extracted seismic trace amplitudes.
+            twt_range: (start_ms, end_ms) of the tie window.
+            well_name: Well name for the title.
+            correlation_coefficient: Normalized cross-correlation r.
+            time_shift_ms: Optimal time shift from the tie.
+            wavelet_freq_hz: Ricker wavelet dominant frequency (annotation only).
+            formation_tops: Optional [{"name": str, "twt_ms": float}] overlays.
+
+        Returns:
+            PNG bytes.
+
+        Raises:
+            ValueError: if either trace is empty or shorter than 5 samples.
+
+        Spec: docs/PHASE_WELLTIE_IMAGE_SDD.md
+        """
+        synthetic = np.asarray(synthetic_trace, dtype=np.float64)
+        seismic = np.asarray(seismic_trace, dtype=np.float64)
+
+        # Defensive: trim to the shorter length, reject degenerate input.
+        n = min(len(synthetic), len(seismic))
+        if n < 5:
+            raise ValueError(
+                f"Cannot render well-tie image: traces too short "
+                f"(synthetic={len(synthetic)}, seismic={len(seismic)})"
+            )
+        synthetic = synthetic[:n]
+        seismic = seismic[:n]
+
+        start_ms, end_ms = float(twt_range[0]), float(twt_range[1])
+        twt_axis = np.linspace(start_ms, end_ms, n)
+
+        fig, axes = plt.subplots(
+            1, 2, sharey=True, figsize=(7, 10),
+            gridspec_kw={"wspace": 0.08},
+        )
+
+        for ax, amp, title in (
+            (axes[0], synthetic, "Synthetic"),
+            (axes[1], seismic, "Seismic"),
+        ):
+            abs_max = np.nanmax(np.abs(amp))
+            amp_norm = amp / (abs_max if abs_max > 0 else 1.0)
+            ax.fill_betweenx(twt_axis, 0, amp_norm, where=(amp_norm > 0),
+                             facecolor='#FF4444', alpha=0.6)
+            ax.fill_betweenx(twt_axis, 0, amp_norm, where=(amp_norm < 0),
+                             facecolor='#4444FF', alpha=0.6)
+            ax.plot(amp_norm, twt_axis, color='black', linewidth=0.5)
+            ax.axvline(0, color='gray', linewidth=0.3, linestyle='--')
+            ax.set_xlim(-1.3, 1.3)
+            ax.set_ylim(end_ms, start_ms)  # inverted: deeper = lower
+            ax.set_title(title, fontsize=9, fontweight='bold')
+            ax.set_xlabel("Amplitude")
+            ax.tick_params(labelsize=7)
+        axes[0].set_ylabel("TWT (ms)")
+
+        # Formation tops across both panels
+        if formation_tops:
+            for top in sorted(formation_tops, key=lambda t: t.get("twt_ms", 0)):
+                twt = top.get("twt_ms")
+                if twt is None:
+                    continue
+                for ax in axes:
+                    ax.axhline(twt, color='#00FF00', linewidth=0.6, alpha=0.5, zorder=3)
+                axes[0].text(
+                    axes[0].get_xlim()[0] + 0.05, twt, top.get("name", ""),
+                    fontsize=5, color='#00FF00', fontweight='bold',
+                    va='bottom', ha='left', zorder=4,
+                    bbox=dict(boxstyle='round,pad=0.1', facecolor='black', alpha=0.7),
+                )
+
+        fig.suptitle(
+            f"Well-to-Seismic Tie: {well_name}   "
+            f"r={correlation_coefficient:.2f}   "
+            f"Δt={time_shift_ms:.1f} ms   "
+            f"({wavelet_freq_hz:.0f} Hz Ricker)",
+            fontsize=11, fontweight='bold',
+        )
+        plt.tight_layout()
+        img_bytes = self._fig_to_bytes(fig)
+        plt.close(fig)
+        return img_bytes
+
+    def create_horizon_section_image(
+        self,
+        data: np.ndarray,
+        crossline_range: Tuple[int, int],
+        sample_range: Tuple[int, int],
+        horizon_twt: List[Optional[float]],
+        well_crossline: int,
+        seed_twt_ms: float,
+        residual_ms: float,
+        coverage: float,
+        polarity: str,
+        formation_name: str,
+        well_name: str,
+        colormap: str = "seismic",
+        clip_percentile: float = 99.0,
+    ) -> bytes:
+        """Render a seismic section with the auto-tracked horizon overlaid.
+
+        Args:
+            data: 2D section [n_traces, n_samples] of real amplitudes.
+            crossline_range: (min, max) crossline numbers for the x-axis.
+            sample_range: (min_ms, max_ms) TWT for the y-axis.
+            horizon_twt: per-trace tracked TWT (None for gaps — drawn as breaks).
+            well_crossline: crossline number of the seed well (marked).
+            seed_twt_ms: real marker TWT at the well (seed point).
+            residual_ms: |horizon TWT at well − seed TWT| (validation residual).
+            coverage: fraction of the section tracked.
+            polarity: "peak" or "trough".
+            formation_name: seed formation name.
+            well_name: seed well name.
+
+        Returns:
+            PNG bytes.
+
+        Spec: docs/PHASE_HORIZON_AUTOTRACK_SDD.md
+        """
+        data = np.asarray(data, dtype=np.float64)
+        n_traces = data.shape[0]
+
+        fig, ax = plt.subplots(figsize=self.figsize, dpi=self.dpi)
+        cmap = self._get_colormap(colormap)
+        vmin, vmax = self._calculate_clip_range(data, clip_percentile)
+        extent = [crossline_range[0], crossline_range[1], sample_range[1], sample_range[0]]
+        ax.imshow(data.T, aspect='auto', cmap=cmap, extent=extent,
+                  vmin=vmin, vmax=vmax, interpolation='bilinear')
+
+        # Map trace index → crossline number, draw horizon (gaps as NaN breaks).
+        xl_axis = np.linspace(crossline_range[0], crossline_range[1], n_traces)
+        hz = np.array([np.nan if v is None else float(v) for v in horizon_twt])
+        ax.plot(xl_axis, hz, color='#00FF00', linewidth=1.6, label='Tracked horizon')
+
+        # Mark the well crossline and the seed point.
+        ax.axvline(well_crossline, color='yellow', linewidth=0.8, linestyle='--', alpha=0.8)
+        ax.plot([well_crossline], [seed_twt_ms], marker='o', markersize=7,
+                markeredgecolor='black', markerfacecolor='yellow', zorder=5,
+                label=f'Seed: {formation_name} @ {well_name}')
+
+        ax.set_xlabel('Crossline', fontsize=12, fontweight='bold')
+        ax.set_ylabel('TWT (ms)', fontsize=12, fontweight='bold')
+        ax.set_title(
+            f'Horizon Validation — {formation_name}\n'
+            f'residual={residual_ms:.1f} ms   coverage={coverage*100:.0f}%   '
+            f'polarity={polarity}',
+            fontsize=13, fontweight='bold',
+        )
+        ax.legend(loc='upper right', fontsize=8, framealpha=0.7)
+        ax.grid(True, alpha=0.3, linestyle='--', linewidth=0.5)
+
+        plt.tight_layout()
+        img_bytes = self._fig_to_bytes(fig)
+        plt.close(fig)
+        return img_bytes
+
 
 # Global visualizer instance
 _visualizer: Optional[SeismicVisualizer] = None

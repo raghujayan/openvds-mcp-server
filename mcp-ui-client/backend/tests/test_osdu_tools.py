@@ -148,6 +148,51 @@ class TestOSDUSearchRecordsTool:
         resp = app_client.post("/api/tools/osdu/search-records", json={})
         assert resp.status_code == 422  # validation error
 
+    @respx.mock
+    def test_search_records_by_verity_session_id(self, app_client):
+        """VERITY demo: query by session_id via Parameters.StringParameter.
+
+        Locks in the contract used by the in-app OSDU Search UI preset.
+        If this breaks, the 'This session' preset button stops working.
+        """
+        captured = {}
+
+        def capture(request):
+            captured["body"] = json.loads(request.content)
+            return httpx.Response(200, json={
+                "results": [
+                    {"id": "opendes:wpc--Activity:a:1", "data": {"Name": "Extract inline"}},
+                    {"id": "opendes:wpc--Activity:b:1", "data": {"Name": "SNR compute"}},
+                ],
+                "totalCount": 2,
+            })
+
+        respx.post(f"{OSDU_BASE_URL}/api/search/v2/query").mock(side_effect=capture)
+
+        resp = app_client.post("/api/tools/osdu/search-records", json={
+            "kind": "*:*:work-product-component--Activity:*",
+            "query": 'data.Parameters.StringParameter:"sess-demo-001"',
+            "limit": 100,
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["totalCount"] == 2
+        assert captured["body"]["query"] == 'data.Parameters.StringParameter:"sess-demo-001"'
+        assert captured["body"]["kind"] == "*:*:work-product-component--Activity:*"
+
+    @respx.mock
+    def test_search_records_by_verity_source(self, app_client):
+        """VERITY demo: 'All VERITY records' preset — query by data.Source."""
+        respx.post(f"{OSDU_BASE_URL}/api/search/v2/query").mock(
+            return_value=httpx.Response(200, json={"results": [], "totalCount": 0})
+        )
+        resp = app_client.post("/api/tools/osdu/search-records", json={
+            "kind": "*:*:work-product-component--Activity:*",
+            "query": 'data.Source:"GeoAgent/VERITY"',
+            "limit": 50,
+        })
+        assert resp.status_code == 200
+
 
 class TestOSDUGetRecordTool:
     @respx.mock
@@ -316,3 +361,169 @@ class TestOSDUToolDefinitions:
         tools = get_osdu_tool_definitions()
         for tool in tools:
             assert tool["name"].startswith("osdu_"), f"Tool name not prefixed: {tool['name']}"
+
+
+# =============================================================================
+# Well Log Curve Resilience (Scenario 2/6 Fix #1)
+# =============================================================================
+
+class TestGetWellLogsCurveResilience:
+    """DDMS returns 404 when ANY requested curve doesn't exist.
+    The endpoint must retry without the bad curves instead of failing."""
+
+    @respx.mock
+    def test_retries_without_bad_curves_on_ddms_404(self, app_client):
+        """When DDMS 404s with a curves error, retry without the bad curves."""
+        import io
+        import pandas as pd
+
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+
+        # First call with DTCO -> 404 with error identifying bad curve
+        first_call = respx.get(ddms_url).mock(side_effect=[
+            httpx.Response(404, json={"detail": "Bulk error: curves=['DTCO']"}),
+            httpx.Response(200, content=self._make_parquet({"DEPTH": [100.0, 200.0], "DT": [50.0, 60.0], "RHOB": [2.3, 2.5]})),
+        ])
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+            "curves": ["DT", "RHOB", "DTCO"],
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "error" not in data
+        assert "DT" in data["curves"]
+        assert "RHOB" in data["curves"]
+        # Should have made 2 requests: original + retry
+        assert first_call.call_count == 2
+
+    @respx.mock
+    def test_retries_without_curve_filter_when_all_curves_bad(self, app_client):
+        """When DDMS 404s and we can't parse specific bad curves, retry with no filter."""
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+
+        respx.get(ddms_url).mock(side_effect=[
+            httpx.Response(404, json={"detail": "Bulk error: curves=['DT', 'RHOB']"}),
+            httpx.Response(200, content=self._make_parquet({"DEPTH": [100.0, 200.0], "GR": [80.0, 90.0]})),
+        ])
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+            "curves": ["DT", "RHOB"],
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "error" not in data
+        assert "GR" in data["curves"]
+
+    @respx.mock
+    def test_returns_error_when_retry_also_fails(self, app_client):
+        """If both original and retry fail, return error."""
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+
+        respx.get(ddms_url).mock(side_effect=[
+            httpx.Response(404, json={"detail": "Bulk error: curves=['DTCO']"}),
+            httpx.Response(404, json={"detail": "Not found"}),
+        ])
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+            "curves": ["DT", "RHOB", "DTCO"],
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "error" in data
+
+    @respx.mock
+    def test_no_retry_when_no_curves_requested(self, app_client):
+        """When no curve filter was specified, don't retry — just return the error."""
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+
+        route = respx.get(ddms_url).mock(
+            return_value=httpx.Response(404, json={"detail": "Not found"})
+        )
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "error" in data
+        assert route.call_count == 1
+
+    @staticmethod
+    def _make_parquet(data: dict) -> bytes:
+        import io
+        import pandas as pd
+        buf = io.BytesIO()
+        pd.DataFrame(data).to_parquet(buf)
+        return buf.getvalue()
+
+
+class TestGetWellLogsPerCurveStats:
+    """Per-curve statistics in osdu_get_well_logs response.
+
+    The response must include curve_stats with valid_count and valid_depth_range
+    per curve so that Claude can distinguish expected data gaps (e.g. petrophysical
+    logs only covering the logged interval) from data quality failures.
+    """
+
+    @staticmethod
+    def _make_parquet(data: dict) -> bytes:
+        import io
+        import pandas as pd
+        buf = io.BytesIO()
+        pd.DataFrame(data).to_parquet(buf)
+        return buf.getvalue()
+
+    @respx.mock
+    def test_curve_stats_present_in_response(self, app_client):
+        """Response must include curve_stats dict keyed by curve name."""
+        import numpy as np
+        depth = [100.0, 200.0, 300.0, 400.0]
+        dt = [float("nan"), float("nan"), 120.0, 130.0]  # valid only in bottom half
+        gr = [50.0, 60.0, 70.0, 80.0]  # all valid
+
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+        respx.get(ddms_url).mock(return_value=httpx.Response(
+            200, content=self._make_parquet({"DEPTH": depth, "DT": dt, "GR": gr}),
+        ))
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+        })
+        data = resp.json()
+        assert "curve_stats" in data, "Response must include curve_stats"
+
+        # DT: 2 valid out of 4
+        dt_stats = data["curve_stats"]["DT"]
+        assert dt_stats["valid_count"] == 2
+        assert dt_stats["total_count"] == 4
+        assert dt_stats["valid_depth_range"][0] == pytest.approx(300.0)
+        assert dt_stats["valid_depth_range"][1] == pytest.approx(400.0)
+
+        # GR: all 4 valid
+        gr_stats = data["curve_stats"]["GR"]
+        assert gr_stats["valid_count"] == 4
+        assert gr_stats["total_count"] == 4
+        assert gr_stats["valid_depth_range"][0] == pytest.approx(100.0)
+        assert gr_stats["valid_depth_range"][1] == pytest.approx(400.0)
+
+    @respx.mock
+    def test_curve_stats_all_nan_shows_zero_valid(self, app_client):
+        """A curve with all NaN should report valid_count=0 and null valid_depth_range."""
+        depth = [100.0, 200.0, 300.0]
+        bad_curve = [float("nan"), float("nan"), float("nan")]
+
+        ddms_url = f"{OSDU_BASE_URL}/api/os-wellbore-ddms/ddms/v3/welllogs/opendes:work-product-component--WellLog:volve-15-9-f-11-t2-log/data"
+        respx.get(ddms_url).mock(return_value=httpx.Response(
+            200, content=self._make_parquet({"DEPTH": depth, "NPHI": bad_curve}),
+        ))
+
+        resp = app_client.post("/api/tools/osdu/get-well-logs", json={
+            "well_name": "15/9-F-11 T2",
+        })
+        data = resp.json()
+        stats = data["curve_stats"]["NPHI"]
+        assert stats["valid_count"] == 0
+        assert stats["valid_depth_range"] is None

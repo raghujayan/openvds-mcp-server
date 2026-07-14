@@ -142,9 +142,10 @@ class ActivityDAG:
         # Compute combined mass bottom-up via memoized recursion
         memo: Dict[str, MassFunction] = {}
         max_k = 0.0
+        max_k_pair: Optional[tuple] = None  # (node_id_a, node_id_b, k_value)
 
         def _resolve(nid: str) -> MassFunction:
-            nonlocal max_k
+            nonlocal max_k, max_k_pair
             if nid in memo:
                 return memo[nid]
 
@@ -167,12 +168,15 @@ class ActivityDAG:
                 combined_parent = parent_masses[0][1]
                 prev_group = self._nodes[parent_masses[0][0]].evidence_group
 
+                prev_pid = parent_masses[0][0]
                 for pid, pm in parent_masses[1:]:
                     curr_group = self._nodes[pid].evidence_group
                     discount = cfg.independence.get_discount(prev_group, curr_group)
 
                     k = conflict_k(combined_parent, pm)
-                    max_k = max(max_k, k)
+                    if k > max_k:
+                        max_k = k
+                        max_k_pair = (prev_pid, pid, k)
 
                     combined_parent = combine_with_discount(combined_parent, pm, discount)
                     # For next iteration, use the dominant group
@@ -203,7 +207,9 @@ class ActivityDAG:
                                     if parent_ids else node_group)
                     discount = cfg.independence.get_discount(parent_group, node_group)
                     k = conflict_k(combined_parent, n.mass)
-                    max_k = max(max_k, k)
+                    if k > max_k:
+                        max_k = k
+                        max_k_pair = (parent_ids[0] if parent_ids else nid, nid, k)
                     memo[nid] = combine_with_discount(combined_parent, n.mass, discount)
                 else:
                     # All rules passed (m_h=0, m_not_h=0): pure passthrough.
@@ -238,10 +244,23 @@ class ActivityDAG:
             if self._nodes[nid].status == "remediated"
         )
 
+        # Build conflict detail if any conflict was detected
+        conflict_detail = None
+        if max_k_pair is not None:
+            nid_a, nid_b, k_val = max_k_pair
+            node_a = self._nodes[nid_a]
+            node_b = self._nodes[nid_b]
+            conflict_detail = {
+                "node_a": {"id": nid_a, "name": node_a.name, "evidence_group": node_a.evidence_group},
+                "node_b": {"id": nid_b, "name": node_b.name, "evidence_group": node_b.evidence_group},
+                "k": k_val,
+            }
+
         return {
             "belief": decayed_belief,
             "plausibility": 1.0 - final_mass.m_not_h,
             "conflict_k": max_k,
+            "conflict_detail": conflict_detail,
             "ignorance": final_mass.m_theta,
             "disbelief": final_mass.m_not_h,
             "hops": hops,

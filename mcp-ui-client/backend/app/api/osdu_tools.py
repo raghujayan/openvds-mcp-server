@@ -262,7 +262,7 @@ def get_osdu_tool_definitions() -> List[Dict[str, Any]]:
         },
         {
             "name": "osdu_list_wells",
-            "description": "List wells registered in OSDU. Optionally filter by field name. Returns well name, location (lat/lon), and available data types.",
+            "description": "List wells registered in OSDU. Optionally filter by field name (searches FacilityName, GeoContexts, NameAliases, and free text). If a filtered query returns 0 results, retry without the filter to list all wells. Returns well name, location (lat/lon), and available data types.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -507,7 +507,13 @@ async def osdu_list_wells(request: ListWellsRequest) -> Dict[str, Any]:
         client = _get_osdu_client()
         query = "*"
         if request.field_name:
-            query = f'data.FacilityName: "*{request.field_name}*"'
+            # Free-text search across all indexed fields.
+            # OSDU Well records may store field/area info in varying
+            # locations (FacilityName, GeoContexts, NameAliases, etc.)
+            # depending on the data loader. A bare Lucene query matches
+            # across all fields.
+            escaped = request.field_name.replace('"', '\\"')
+            query = f'"{escaped}"'
         result = await client.search(
             kind="osdu:wks:master-data--Well:1.0.0",
             query=query,
@@ -614,6 +620,31 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
         url = f"{client.base_url}/api/os-wellbore-ddms/ddms/v3/welllogs/{log_id}/data"
         response = await ddms._client.get(url, headers=headers, params=params)
 
+        # DDMS returns 404 if ANY requested curve doesn't exist.
+        # Parse the error to identify bad curves, drop them, and retry.
+        if response.status_code != 200 and request.curves:
+            import re
+            bad_curves = set()
+            try:
+                error_body = response.json()
+                detail = error_body.get("detail", "")
+                # Parse "curves=['DTCO']" or "curves=['DT', 'RHOB']"
+                match = re.search(r"curves=\[([^\]]+)\]", detail)
+                if match:
+                    bad_curves = {c.strip().strip("'\"") for c in match.group(1).split(",")}
+            except Exception:
+                pass
+
+            remaining = [c for c in request.curves if c not in bad_curves]
+            retry_params = dict(params)
+            if remaining:
+                retry_params["curves"] = ",".join(["DEPTH"] + [c for c in remaining if c != "DEPTH"])
+            else:
+                retry_params.pop("curves", None)
+
+            logger.info(f"DDMS 404 for curves {bad_curves or 'unknown'}; retrying with {remaining or 'no filter'}")
+            response = await ddms._client.get(url, headers=headers, params=retry_params)
+
         if response.status_code != 200:
             return {"error": f"Well log data not found for {request.well_name} (status {response.status_code})", "curves": []}
 
@@ -634,10 +665,34 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
         for col in df.columns:
             curves[col] = df[col].tolist()
 
-        # Compute VERITY quality metrics from curve data.
-        # These feed into log_curve_quality_mass(null_ratio, value_range, sampling_interval).
+        # Per-curve statistics: valid count and valid depth range.
+        # This tells Claude (and the user) exactly where each curve has
+        # measurements vs where data is absent — critical for distinguishing
+        # expected gaps (e.g. wireline only ran deeper section) from data
+        # quality failures.
         import numpy as np
         data_cols = [c for c in df.columns if c != "DEPTH"]
+        has_depth = "DEPTH" in df.columns
+        depth_arr = df["DEPTH"].values if has_depth else None
+
+        curve_stats = {}
+        for c in data_cols:
+            valid_mask = df[c].notna()
+            valid_count = int(valid_mask.sum())
+            total_count = len(df[c])
+            valid_depth_range = None
+            if valid_count > 0 and depth_arr is not None:
+                valid_depths = depth_arr[valid_mask.values]
+                valid_depth_range = [round(float(valid_depths.min()), 2),
+                                     round(float(valid_depths.max()), 2)]
+            curve_stats[c] = {
+                "valid_count": valid_count,
+                "total_count": total_count,
+                "valid_depth_range": valid_depth_range,
+            }
+
+        # Compute VERITY quality metrics from curve data.
+        # These feed into log_curve_quality_mass(null_ratio, value_range, sampling_interval).
         total_values = sum(len(df[c]) for c in data_cols) if data_cols else 0
         null_values = sum(int(df[c].isna().sum()) for c in data_cols) if data_cols else 0
         null_ratio = null_values / total_values if total_values > 0 else 1.0
@@ -652,7 +707,7 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
 
         # sampling_interval: median step between depth samples
         sampling_interval = 0.1524  # default 6-inch
-        if "DEPTH" in df.columns and len(df) > 1:
+        if has_depth and len(df) > 1:
             depth_diffs = np.diff(df["DEPTH"].dropna().values)
             if len(depth_diffs) > 0:
                 sampling_interval = float(np.median(np.abs(depth_diffs)))
@@ -661,6 +716,7 @@ async def osdu_get_well_logs(request: GetWellLogsRequest) -> Dict[str, Any]:
             "well_name": request.well_name,
             "log_id": log_id,
             "curves": curves,
+            "curve_stats": curve_stats,
             "row_count": len(df),
             "available_curves": list(df.columns),
             "null_ratio": round(null_ratio, 6),

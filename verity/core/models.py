@@ -188,6 +188,24 @@ class InstantaneousThresholds:
 
 
 @dataclass
+class HorizonThresholds:
+    # Residual = |tracked horizon TWT at well − seed/tie TWT|, in ms.
+    residual_tight_ms: float = 4.0     # within ~one seismic sample → strong consistency
+    residual_loose_ms: float = 12.0    # tolerable misalignment
+    coverage_good: float = 0.8         # fraction of section successfully tracked
+    coverage_fair: float = 0.5
+    belief_cap: float = 0.70
+
+    def to_dict(self) -> dict:
+        return self.__dict__.copy()
+
+    @classmethod
+    def from_dict(cls, d: dict) -> HorizonThresholds:
+        defaults = cls()
+        return cls(**{k: d.get(k, getattr(defaults, k)) for k in defaults.__dict__})
+
+
+@dataclass
 class InterpretationThresholds:
     # Interpretation is a validation gate, not an evidence source.
     # It produces disbelief (m_not_h) when validation fails,
@@ -308,6 +326,7 @@ class ThresholdConfig:
     rms_amplitude: RMSAmplitudeThresholds = field(default_factory=RMSAmplitudeThresholds)
     instantaneous: InstantaneousThresholds = field(default_factory=InstantaneousThresholds)
     well_log: WellLogThresholds = field(default_factory=WellLogThresholds)
+    horizon: HorizonThresholds = field(default_factory=HorizonThresholds)
     interpretation: InterpretationThresholds = field(default_factory=InterpretationThresholds)
     chain_decay: ChainDecayConfig = field(default_factory=ChainDecayConfig)
     independence: IndependenceConfig = field(default_factory=IndependenceConfig)
@@ -323,6 +342,7 @@ class ThresholdConfig:
             "rms_amplitude": self.rms_amplitude.to_dict(),
             "instantaneous": self.instantaneous.to_dict(),
             "well_log": self.well_log.to_dict(),
+            "horizon": self.horizon.to_dict(),
             "interpretation": self.interpretation.to_dict(),
             "chain_decay": self.chain_decay.to_dict(),
             "independence": self.independence.to_dict(),
@@ -338,6 +358,7 @@ class ThresholdConfig:
         "rms_amplitude": RMSAmplitudeThresholds,
         "instantaneous": InstantaneousThresholds,
         "well_log": WellLogThresholds,
+        "horizon": HorizonThresholds,
         "interpretation": InterpretationThresholds,
         "chain_decay": ChainDecayConfig,
         "independence": IndependenceConfig,
@@ -397,6 +418,17 @@ class ValidationRule:
     enforcement_tier: str
     remediation_action: str
     ds_mass_impact: str
+    # Authoritative source for this rule — turns the rule from a GeoAgent
+    # invention into a compliance-grounded check. Format: "<Body> <Doc> §<Ref>"
+    # e.g. "IOGP Report 373-07 §8.2" or "SEG Polarity Convention".
+    source: str = ""
+    source_url: Optional[str] = None
+    # Human-readable name for UI display (falls back to rule_id if empty).
+    name: str = ""
+    # Default enabled state — whether this rule runs in a fresh installation.
+    # User can override via settings. MVP rules are True; expanded-library
+    # rules default to False so the operator opts in consciously.
+    default_enabled: bool = True
 
     def __post_init__(self):
         if self.enforcement_tier not in _VALID_ENFORCEMENT_TIERS:
@@ -412,6 +444,8 @@ class RuleOutcome:
     passed: bool
     message: str
     enforcement_tier: str
+    source: str = ""
+    source_url: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
@@ -419,6 +453,8 @@ class RuleOutcome:
             "passed": self.passed,
             "message": self.message,
             "enforcement_tier": self.enforcement_tier,
+            "source": self.source,
+            "source_url": self.source_url,
         }
 
     @classmethod
@@ -428,6 +464,8 @@ class RuleOutcome:
             passed=d["passed"],
             message=d["message"],
             enforcement_tier=d["enforcement_tier"],
+            source=d.get("source", ""),
+            source_url=d.get("source_url"),
         )
 
 

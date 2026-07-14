@@ -49,7 +49,10 @@ class GeoAgentSettings(BaseModel):
     scaleout: ScaleOutSettings = ScaleOutSettings()
     osdu: OSDUSettings = OSDUSettings()
     thresholds: Dict[str, Any] = {}
-    activity_sync_enabled: bool = True
+    activity_sync_enabled: bool = False
+    # User overrides for per-rule enabled state. Keys are rule_id; missing
+    # rule_ids fall back to each rule's default_enabled.
+    validation_rules: Dict[str, bool] = {}
 
 
 class SettingsStore:
@@ -311,6 +314,30 @@ class SettingsStore:
         """Enable or disable OSDU activity sync."""
         settings = self._load()
         settings.activity_sync_enabled = enabled
+        self._save()
+
+    # =========================================================================
+    # Validation Rule Overrides
+    # =========================================================================
+
+    def get_rule_overrides(self) -> Dict[str, bool]:
+        """Return the user's rule_id → enabled override map."""
+        return dict(self._load().validation_rules)
+
+    def set_rule_overrides(self, overrides: Dict[str, bool]):
+        """Partial-update validation rule overrides. Missing rule_ids retain
+        whatever override was previously stored. Pass an empty dict to reset.
+        """
+        settings = self._load()
+        current = dict(settings.validation_rules)
+        current.update(overrides)
+        settings.validation_rules = current
+        self._save()
+
+    def reset_rule_overrides(self):
+        """Clear all user rule overrides; rules return to their defaults."""
+        settings = self._load()
+        settings.validation_rules = {}
         self._save()
 
     def reload(self):

@@ -47,6 +47,20 @@ def _register(t: ActivityTemplate) -> None:
     _TEMPLATES[t.template_id] = t
 
 
+# --- Operator intent (DD-2: Operator Query root) ---
+
+_register(ActivityTemplate(
+    template_id="operator_query",
+    name="Operator Query",
+    compute_tier="local",
+    evidence_group="external",
+    mass_function_name=None,  # passthrough — the "why", not evidence
+    expected_inputs=[],
+    expected_outputs=["query"],
+    description="Operator's natural-language question that triggered this turn's analysis chain.",
+))
+
+
 # --- Seismic templates (SDD Section 3.5) ---
 
 _register(ActivityTemplate(
@@ -172,6 +186,17 @@ _register(ActivityTemplate(
     expected_inputs=["well_log", "inline"],
     expected_outputs=["statistics"],
     description="Cross-correlate synthetic seismogram from well with actual seismic trace.",
+))
+
+_register(ActivityTemplate(
+    template_id="horizon_validation",
+    name="Horizon Auto-Track Validation",
+    compute_tier="local",
+    evidence_group="well_tie",  # correlated with the well tie (same well + section)
+    mass_function_name="horizon_consistency_mass",
+    expected_inputs=["well_log", "inline"],
+    expected_outputs=["statistics"],
+    description="Auto-track a horizon from a real formation-top seed and validate it against the tie.",
 ))
 
 _register(ActivityTemplate(

@@ -36,6 +36,23 @@ export interface ToolResultContent {
 
 export type ContentBlock = TextContent | ImageContent | ToolUseContent | ToolResultContent;
 
+export interface ValidationRuleOutcome {
+  rule_id: string;
+  passed: boolean;
+  message: string;
+  tier: 'CRITICAL' | 'WARNING' | 'PASS' | string;
+  source?: string;
+  source_url?: string | null;
+}
+
+export interface MessageValidation {
+  rules: ValidationRuleOutcome[];
+  belief?: number;
+  plausibility?: number;
+  remediation_count?: number;
+  overall_tier?: string;
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
@@ -47,6 +64,7 @@ export interface Message {
     output_tokens: number;
     time_taken?: number;
   };
+  validation?: MessageValidation;
 }
 
 export interface ChatMessage {
@@ -122,6 +140,7 @@ export interface LineageEdge {
 export interface ConflictBadge {
   level: 'green' | 'yellow' | 'red';
   label: string;
+  detail?: string | null;
 }
 
 export interface DisbeliefIndicator {
@@ -245,13 +264,14 @@ export interface OSDUActivityNode {
   verity_id: string;
   osdu_record_id: string | null;
   sync_status: 'synced' | 'pending' | 'failed' | 'disabled';
+  sync_error?: string | null;
   name: string;
   template_id: string;
   osdu_url: string | null;
   parent_osdu_ids: string[];
   verity_extension: Record<string, any>;
   // Provenance dimensions
-  category?: 'tool_evidence' | 'ai_validation' | 'scoring';
+  category?: 'operator' | 'tool_evidence' | 'ai_validation' | 'scoring';
   description?: string;
   actor?: string;
   operator?: string;

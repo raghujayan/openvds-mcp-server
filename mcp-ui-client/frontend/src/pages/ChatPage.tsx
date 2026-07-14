@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Box, Map, Zap, Settings, Database, HardDrive, Layers, Shield } from 'lucide-react';
-import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent } from '../types/chat';
+import { remark } from 'remark';
+import stripMarkdown from 'strip-markdown';
+import { Box, Map, Zap, Settings, Database, HardDrive, Layers, Shield, FileDown } from 'lucide-react';
+import { Message, ChatMessage, ContentBlock, TextContent, ToolUseContent, ToolResultContent, ImageContent, LineageData, LineageNode } from '../types/chat';
 import { sendMessage } from '../services/chatService';
-import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal, ConversationSidebar } from '../components';
+import { CollapsibleToolCall, ToolsSection, CollapsibleImage, CollapsibleValidationReport, VDSProfileSelector, ThinkingPanel, SettingsModal, ConversationSidebar, ExportDialog, ValidatorFlaggedPanel } from '../components';
 import { SystemStatusPanel } from '../components/SystemStatusPanel';
 import { getConversation } from '../services/conversationService';
 
@@ -49,7 +51,18 @@ export default function ChatPage() {
   const [isMapPanelOpen, setIsMapPanelOpen] = useState(false);
   const [isScaleOutPanelOpen, setIsScaleOutPanelOpen] = useState(false);
   const [isLineagePanelOpen, setIsLineagePanelOpen] = useState(false);
+  const [liveLineageData, setLiveLineageData] = useState<LineageData | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+
+  // Allow child components (e.g. OSDUActivityTab disabled-state CTA) to open
+  // the settings modal without passing a callback through the panel hierarchy.
+  useEffect(() => {
+    const handler = () => setIsSettingsModalOpen(true);
+    window.addEventListener('openSettings', handler);
+    return () => window.removeEventListener('openSettings', handler);
+  }, []);
+  const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
+  const [activeConversationTitle, setActiveConversationTitle] = useState('Interpretation');
   const [rightPanelWidth, setRightPanelWidth] = useState(50); // percentage
   const [rightPanelView, setRightPanelView] = useState<RightPanelView>('none');
   const [activeSlices, setActiveSlices] = useState<SliceData[]>([]);
@@ -70,6 +83,7 @@ export default function ChatPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const lastScrolledMessageId = useRef<string | null>(null);
   const sliceExtractionAbortController = useRef<AbortController | null>(null);
+  const chatAbortController = useRef<AbortController | null>(null);
   const sliceExtractionTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSlicesRef = useRef<SliceData[]>([]); // Keep ref in sync with state
 
@@ -91,6 +105,7 @@ export default function ChatPage() {
         model: m.model,
       }));
       setMessages(loadedMessages);
+      if (detail.title) setActiveConversationTitle(detail.title);
     } catch (err) {
       console.error('Failed to load conversation:', err);
     }
@@ -109,6 +124,15 @@ export default function ChatPage() {
       setActiveConversationId(null);
       setMessages([]);
     }
+  };
+
+  const handleDeleteAllConversations = () => {
+    setActiveConversationId(null);
+    setMessages([]);
+    setCurrentResponse('');
+    setToolCalls([]);
+    setActiveSlices([]);
+    setIsLineagePanelOpen(false);
   };
 
   // Process messages to extract 3D slices
@@ -1038,6 +1062,14 @@ export default function ChatPage() {
     };
   }, [isLoading, responseStartTime]);
 
+  // Abort any in-flight chat stream when the page unmounts (navigation away),
+  // so the backend stops the Anthropic/tool loop instead of running unread.
+  useEffect(() => {
+    return () => {
+      chatAbortController.current?.abort();
+    };
+  }, []);
+
   // Poll LLM status every 10 seconds
   useEffect(() => {
     const checkLlm = async () => {
@@ -1064,12 +1096,19 @@ export default function ChatPage() {
       timestamp: new Date(),
     };
 
+    // Abort any in-flight chat stream before starting a new one, then create
+    // a fresh controller so this request can be cancelled on send/unmount.
+    chatAbortController.current?.abort();
+    const abortController = new AbortController();
+    chatAbortController.current = abortController;
+
     setMessages((prev) => [...prev, userMessage]);
     setInput('');
     setIsLoading(true);
     setCurrentResponse('');
     setToolCalls([]);
     setCurrentThinking('');
+    setLiveLineageData(null);
     setIsThinking(false);
     setThinkingPhase('initial');
     setAllThinking([]);
@@ -1171,9 +1210,7 @@ export default function ChatPage() {
             setMessages((prev) => [...prev, assistantMessage]);
             setCurrentResponse('');
 
-            // Auto-open VERITY panel after each response
-            setIsLineagePanelOpen(true);
-            setRightPanelView('lineage');
+            // Lineage panel is manual-only — user opens via toolbar button
           }
         }
 
@@ -1252,14 +1289,55 @@ export default function ChatPage() {
           setCurrentThinking((prev) => prev + (thinkingData.text || ''));
         } else if (event.event === 'thinking_stop') {
           setIsThinking(false);
+        } else if (event.event === 'lineage_update' && event.data) {
+          const update = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          setLiveLineageData((prev) => {
+            const existingNodes = prev?.nodes || [];
+            const existingEdges = prev?.edges || [];
+            const newNode: LineageNode = update.node;
+            // Build edges from parent_ids
+            const newEdges = (newNode.parent_ids || []).map((pid: string) => ({
+              parent_id: pid,
+              child_id: newNode.id,
+            }));
+            return {
+              session_id: prev?.session_id || activeConversationId || 'default',
+              nodes: [...existingNodes, newNode],
+              edges: [...existingEdges, ...newEdges],
+              summary: update.summary || prev?.summary || { node_count: existingNodes.length + 1 },
+            };
+          });
+        } else if (event.event === 'lineage_complete' && event.data) {
+          const completeData = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          setLiveLineageData(completeData);
+        } else if (event.event === 'validation_detail' && event.data) {
+          // Attach per-message validator output to the latest assistant message
+          // at the time the event arrives. Tiny follow-up messages that come
+          // after will not have .validation set, so they won't render a panel.
+          const detail = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          setMessages((prev) => {
+            for (let i = prev.length - 1; i >= 0; i--) {
+              if (prev[i].role === 'assistant') {
+                const updated = [...prev];
+                updated[i] = { ...updated[i], validation: detail };
+                return updated;
+              }
+            }
+            return prev;
+          });
         } else if (event.event === 'done') {
           // Done event (silent)
           setIsLoading(false);
         }
-      }, { conversationId: activeConversationId || undefined });
+      }, { conversationId: activeConversationId || undefined, signal: abortController.signal });
 
       // sendMessage completed (silent)
     } catch (error) {
+      // A deliberate abort (new send or unmount) is not an error — drop it
+      // silently instead of rendering an error bubble.
+      if (error instanceof Error && error.name === 'AbortError') {
+        return;
+      }
       console.error('Error sending message:', error);
       const errorMessage: Message = {
         id: Date.now().toString(),
@@ -1269,6 +1347,10 @@ export default function ChatPage() {
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
+      // Clear the controller if it still points at this request.
+      if (chatAbortController.current === abortController) {
+        chatAbortController.current = null;
+      }
       setIsLoading(false);
       setCurrentResponse('');
       setToolCalls([]);
@@ -1570,13 +1652,12 @@ export default function ChatPage() {
               {isSidebarOpen ? '\u2630' : '\u2630'}
             </button>
             <img
-              src="/datahub-logo.png"
-              alt="Bluware DataHub"
+              src="/geoagent-logo.png"
+              alt="Bluware GeoAgent"
               className="object-contain"
               style={{
-                width: '56px',
-                height: '56px',
-                filter: 'drop-shadow(1px 1px 2px rgba(0,0,0,0.5))'
+                height: '64px',
+                filter: 'brightness(1.4) saturate(1.3) drop-shadow(0 0 8px rgba(150,210,220,0.4))'
               }}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -1595,7 +1676,7 @@ export default function ChatPage() {
                   }}
                 />
               </div>
-              <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Agentic AI for subsurface data.</p>
+              <p style={{ color: '#9ca3af', fontSize: '13px', margin: 0 }}>Verifiable Agentic AI for Subsurface</p>
             </div>
           </div>
 
@@ -1605,6 +1686,8 @@ export default function ChatPage() {
             <div style={{ position: 'relative' }}>
               <button
                 onClick={() => setShowModeDropdown(!showModeDropdown)}
+                aria-label="Data source mode"
+                title="Data source mode — single vs mixed"
                 style={{
                   display: 'flex', alignItems: 'center', gap: '6px',
                   padding: '6px 12px', borderRadius: '6px',
@@ -1645,8 +1728,18 @@ export default function ChatPage() {
                         color: '#cedfe7', fontSize: '13px', cursor: 'pointer', textAlign: 'left',
                       }}
                     >
-                      {mode === 'osdu' ? <Database size={14} /> : mode === 'local' ? <HardDrive size={14} /> : <Layers size={14} />}
-                      {mode === 'osdu' ? 'AWS EDI' : mode === 'local' ? 'Local' : 'Mixed'}
+                      {mode === 'osdu' ? (
+                        <img
+                          src="/edi-logo.png"
+                          alt="AWS EDI"
+                          title="AWS Energy Data Insights"
+                          style={{ height: '20px', verticalAlign: 'middle' }}
+                        />
+                      ) : mode === 'local' ? (
+                        <><HardDrive size={14} /> Local</>
+                      ) : (
+                        <><Layers size={14} /> Mixed</>
+                      )}
                       {mode === dataSourceMode && ' ✓'}
                     </button>
                   ))}
@@ -1793,12 +1886,44 @@ export default function ChatPage() {
                   gap: '6px',
                   transition: 'all 0.2s'
                 }}
-                title="VERITY Lineage - View activity DAG and confidence scores"
+                title="VERITY Lineage - View activity DAG and Evidence Support scores"
               >
                 <Shield size={16} />
-                VERITY
+                VERITY <sup style={{ fontSize: '8px', opacity: 0.9, fontWeight: 600, letterSpacing: '0.8px', color: '#f59e0b' }}>PATENT PENDING</sup>
               </button>
             </div>
+
+            {/* Export PDF Button */}
+            <button
+              onClick={() => setIsExportDialogOpen(true)}
+              disabled={!activeConversationId}
+              style={{
+                padding: '8px',
+                backgroundColor: '#3a4149',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: '8px',
+                color: activeConversationId ? '#cedfe7' : '#6b7280',
+                cursor: activeConversationId ? 'pointer' : 'default',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'all 0.2s',
+                opacity: activeConversationId ? 1 : 0.5,
+              }}
+              onMouseEnter={(e) => {
+                if (activeConversationId) {
+                  e.currentTarget.style.backgroundColor = '#4a5259';
+                  e.currentTarget.style.borderColor = '#cedfe7';
+                }
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#3a4149';
+                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.2)';
+              }}
+              title="Export conversation as PDF report"
+            >
+              <FileDown size={20} />
+            </button>
 
             {/* Settings Button */}
             <button
@@ -1881,6 +2006,7 @@ export default function ChatPage() {
             onSelectConversation={handleSelectConversation}
             onNewConversation={handleNewConversation}
             onDeleteConversation={handleDeleteConversation}
+            onDeleteAllConversations={handleDeleteAllConversations}
           />
 
           {/* Chat content column */}
@@ -1888,6 +2014,7 @@ export default function ChatPage() {
         {/* Messages */}
         <div
           ref={scrollContainerRef}
+          data-testid="chat-scroll"
           style={{
             flex: 1,
             overflowY: 'auto',
@@ -1898,13 +2025,13 @@ export default function ChatPage() {
           }}>
           <div style={{ maxWidth: '896px', margin: '0 auto' }}>
             {messages.map((message) => {
-              const copyMessageAsMarkdown = () => {
+              const copyMessage = async () => {
                 const textParts = (message.content || [])
                   .filter((b: any) => b.type === 'text')
                   .map((b: any) => b.text || '')
                   .join('\n\n');
-                const prefix = message.role === 'user' ? '**User:**\n' : '**Assistant:**\n';
-                navigator.clipboard.writeText(prefix + textParts);
+                const plain = String(await remark().use(stripMarkdown).process(textParts));
+                navigator.clipboard.writeText(plain);
               };
               return (
               <div
@@ -1947,8 +2074,8 @@ export default function ChatPage() {
                   {/* Copy button — appears on hover */}
                   <button
                     className="copy-msg-btn"
-                    onClick={(e) => { e.stopPropagation(); copyMessageAsMarkdown(); }}
-                    title="Copy as markdown"
+                    onClick={(e) => { e.stopPropagation(); copyMessage(); }}
+                    title="Copy as plain text"
                     style={{
                       position: 'absolute', top: '6px', right: '6px',
                       padding: '4px 6px', borderRadius: '4px', border: 'none',
@@ -1959,6 +2086,9 @@ export default function ChatPage() {
                   >
                     Copy
                   </button>
+                  {message.role === 'assistant' && message.validation && (
+                    <ValidatorFlaggedPanel validation={message.validation} />
+                  )}
                   {renderContent(message.content)}
                   {message.usage && (
                     <div style={{
@@ -2155,6 +2285,14 @@ export default function ChatPage() {
           onClose={() => setIsSettingsModalOpen(false)}
         />
 
+        {/* Export Dialog */}
+        <ExportDialog
+          isOpen={isExportDialogOpen}
+          onClose={() => setIsExportDialogOpen(false)}
+          conversationId={activeConversationId}
+          conversationTitle={activeConversationTitle}
+        />
+
         {/* Resizable Splitter */}
         <ResizableSplitter
           isOpen={isVizPanelOpen || isMapPanelOpen || isScaleOutPanelOpen || isLineagePanelOpen}
@@ -2232,6 +2370,7 @@ export default function ChatPage() {
           }}
           panelWidth={rightPanelWidth}
           conversationId={activeConversationId || "default"}
+          liveData={liveLineageData}
         />
       </div>
     </>

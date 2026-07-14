@@ -1,0 +1,15 @@
+{
+  "name": "geoagent-demo-tools",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Playwright-driven demo runners and dev tooling for GeoAgent.",
+  "scripts": {
+    "demo": "node demo-playwright.mjs",
+    "install:browsers": "playwright install chromium"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "playwright": "^1.48.0"
+  }
+}

@@ -360,3 +360,43 @@ def formation_top_mass(
     m_not_h = curve_against
     m_theta = 1.0 - m_h - m_not_h
     return MassFunction(m_h=m_h, m_not_h=m_not_h, m_theta=m_theta)
+
+
+def horizon_consistency_mass(
+    residual_ms: float,
+    coverage: float,
+    config: Optional[ThresholdConfig] = None,
+) -> MassFunction:
+    """Phase B: mass from auto-tracked horizon consistency with the well tie.
+
+    An auto-tracked horizon, seeded from a real formation-top TWT, is evidence for the
+    interpretation only if it actually lands on the tie at the well and tracks coherently
+    across the section.
+
+    residual_ms: |tracked horizon TWT at the well − seed/tie TWT|. Small = consistent.
+    coverage: fraction of the section successfully tracked (0..1). Auto-track quality;
+        low coverage means we tracked little, so we are more ignorant (higher m_theta).
+    """
+    cfg = (config or _DEFAULT_CONFIG).horizon
+
+    abs_residual = abs(residual_ms)
+    if abs_residual <= cfg.residual_tight_ms:
+        res_quality, res_against = 0.9, 0.02
+    elif abs_residual <= cfg.residual_loose_ms:
+        res_quality, res_against = 0.5, 0.15
+    else:
+        # Horizon sits far from the tie: the pick is inconsistent with the tie → disbelief.
+        res_quality, res_against = 0.10, 0.45
+
+    # Coverage scales belief; sparse tracking adds ignorance, not disbelief.
+    if coverage >= cfg.coverage_good:
+        coverage_factor = 1.0
+    elif coverage >= cfg.coverage_fair:
+        coverage_factor = 0.75
+    else:
+        coverage_factor = 0.5
+
+    m_h = res_quality * coverage_factor * cfg.belief_cap
+    m_not_h = min(res_against, 1.0 - m_h)
+    m_theta = 1.0 - m_h - m_not_h
+    return MassFunction(m_h=m_h, m_not_h=m_not_h, m_theta=m_theta)

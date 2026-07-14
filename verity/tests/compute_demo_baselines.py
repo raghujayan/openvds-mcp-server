@@ -119,40 +119,72 @@ def scenario_1_progressive_confidence():
     print(f"  Ignorance:   {r3.ignorance:.4f}")
     print(f"  Nodes:       {r3.dag_node_count}")
 
-    # Turn 4: Well logs (GR, RHOB, NPHI)
+    # Turn 4: Well logs from F-11 T2 (has DT sonic) + well-seismic tie
     ci.on_tool_call(
         "osdu_get_well_logs",
-        {"well_name": "15/9-F-11 B", "curves": ["GR", "RHOB", "NPHI"]},
+        {"well_name": "15/9-F-11 T2", "curves": ["DT", "RHOB"]},
         {
-            "well_name": "15/9-F-11 B",
-            "curves": {"DEPTH": list(range(3400, 3700)), "GR": [45.0] * 300,
-                       "RHOB": [2.4] * 300, "NPHI": [0.2] * 300},
-            "row_count": 300,
+            "well_name": "15/9-F-11 T2",
+            "curves": {"DEPTH": list(range(2576, 3876)), "DT": [95.0] * 1300,
+                       "RHOB": [2.35] * 1300},
+            "row_count": 1300,
             "null_ratio": 0.014,
             "value_range": 98.5,
             "sampling_interval": 0.1,
         },
         session,
     )
+    ci.on_tool_call(
+        "compute_well_tie",
+        {"well_name": "15/9-F-11 T2", "survey_id": "sd://opendes/converter/VolveCompressedWithCRS"},
+        {"correlation_coefficient": 0.65, "time_shift_ms": 4.0},
+        session,
+    )
     r4 = pipeline.validate(
-        "Well logs show clean sand with GR 13-40 API and good porosity. "
-        "The seismic response is consistent with the log character.",
+        "F-11 T2 has DT and RHOB logs. Well-tie correlation 0.65 with 4ms shift.",
         ci, session,
     )
-    print(f"\nTurn 4 (well logs GR, RHOB, NPHI):")
+    print(f"\nTurn 4 (well logs DT, RHOB + well tie):")
     print(f"  Belief:      {r4.belief:.4f} ({r4.belief:.1%})")
     print(f"  Plausibility:{r4.plausibility:.4f}")
     print(f"  Conflict K:  {r4.conflict_k:.4f}")
     print(f"  Ignorance:   {r4.ignorance:.4f}")
     print(f"  Nodes:       {r4.dag_node_count}")
 
+    # Turn 5: Formation top confirmation (analysis — confirm_formation_tops)
+    ci.on_tool_call(
+        "confirm_formation_tops",
+        {"well_name": "15/9-F-11 B", "curve_names": ["GR", "RHOB", "DT"]},
+        {
+            "well_name": "15/9-F-11 B",
+            "num_confirming_curves": 3,
+            "pick_method": "manual",
+            "formation_tops": [
+                {"name": "Hugin Fm. VOLVE Top", "md": 3467.47,
+                 "num_confirming_curves": 3, "confirming_curves": ["GR", "RHOB", "DT"]},
+            ],
+            "curves_checked": ["GR", "RHOB", "DT"],
+        },
+        session,
+    )
+    r5 = pipeline.validate(
+        "Formation tops confirmed: 3 of 3 curves show character changes at Hugin pick.",
+        ci, session,
+    )
+    print(f"\nTurn 5 (formation top confirmation):")
+    print(f"  Belief:      {r5.belief:.4f} ({r5.belief:.1%})")
+    print(f"  Plausibility:{r5.plausibility:.4f}")
+    print(f"  Conflict K:  {r5.conflict_k:.4f}")
+    print(f"  Ignorance:   {r5.ignorance:.4f}")
+    print(f"  Nodes:       {r5.dag_node_count}")
+
     # Structural assertions
     print(f"\n--- Structural Properties ---")
-    print(f"  Monotonic: T1→T2={r2.belief > r1.belief}, T2→T3={r3.belief > r2.belief}, T3→T4={r4.belief > r3.belief}")
-    print(f"  All monotonic: {r1.belief < r2.belief < r3.belief < r4.belief}")
-    print(f"  Progression: {r1.belief:.1%} → {r2.belief:.1%} → {r3.belief:.1%} → {r4.belief:.1%}")
+    print(f"  Monotonic: T1→T2={r2.belief >= r1.belief}, T2→T3={r3.belief > r2.belief}, T3→T4={r4.belief > r3.belief}, T4→T5={r5.belief > r4.belief}")
+    print(f"  All monotonic (from T3): {r3.belief < r4.belief < r5.belief}")
+    print(f"  Progression: {r1.belief:.1%} → {r2.belief:.1%} → {r3.belief:.1%} → {r4.belief:.1%} → {r5.belief:.1%}")
 
-    return r1, r2, r3, r4
+    return r1, r2, r3, r4, r5
 
 
 def scenario_2_conflict_detection():
@@ -276,8 +308,8 @@ def scenario_6_correlated_discounting():
     session_b = "demo-s6b"
     ci.on_tool_call("compute_snr", {"survey_id": "s1"},
                     {"snr_db": 22.0}, session_b)
-    ci.on_tool_call("osdu_get_well_logs", {},
-                    {"null_ratio": 0.01, "value_range": 150.0, "sampling_interval": 0.1},
+    ci.on_tool_call("compute_well_tie", {},
+                    {"correlation_coefficient": 0.65, "time_shift_ms": 4.0},
                     session_b)
     rb = pipeline.validate("Good seismic and well data.", ci, session_b)
 
@@ -304,14 +336,15 @@ if __name__ == "__main__":
     print("BASELINE SUMMARY FOR REGRESSION TESTS")
     print("=" * 70)
 
-    r1, r2_t, r3_t, r4 = r1_turns
+    r1, r2_t, r3_t, r4, r5t = r1_turns
     print(f"""
 Scenario 1 Progressive Confidence:
   Turn 1: belief={r1.belief:.4f}, K={r1.conflict_k:.4f}, ignorance={r1.ignorance:.4f}
   Turn 2: belief={r2_t.belief:.4f}, K={r2_t.conflict_k:.4f}, ignorance={r2_t.ignorance:.4f}
   Turn 3: belief={r3_t.belief:.4f}, K={r3_t.conflict_k:.4f}, ignorance={r3_t.ignorance:.4f}
   Turn 4: belief={r4.belief:.4f}, K={r4.conflict_k:.4f}, ignorance={r4.ignorance:.4f}
-  Monotonic: {r1.belief < r2_t.belief < r3_t.belief < r4.belief}
+  Turn 5: belief={r5t.belief:.4f}, K={r5t.conflict_k:.4f}, ignorance={r5t.ignorance:.4f}
+  Monotonic (T3+): {r3_t.belief < r4.belief < r5t.belief}
 
 Scenario 2 Conflict Detection:
   belief={r2.belief:.4f}, K={r2.conflict_k:.4f}

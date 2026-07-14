@@ -273,6 +273,93 @@ class TestWellTieComputation:
         assert result["correlation_coefficient"] is not None
 
 
+class TestWellTieWithPartialNaN:
+    """Well tie with partial NaN data — realistic scenario where petrophysical
+    logs only cover a subset of the depth range (e.g. wireline run in deeper section).
+
+    The agent must produce valid results using only the valid-data window,
+    not propagate NaN through impedance/reflectivity/correlation.
+    """
+
+    def _make_agent(self):
+        from src.compute_agents.well_tie_agent import WellTieAgent
+        return WellTieAgent(vds_client=None)
+
+    def test_partial_nan_sonic_produces_valid_result(self):
+        """Sonic with 50% NaN (shallow section) should still produce a valid tie
+        using only the deep section where data exists."""
+        agent = self._make_agent()
+
+        n_samples = 200
+        dt_ms = 4.0
+        twt = np.arange(n_samples) * dt_ms  # 0 to 796 ms
+
+        # Sonic: NaN in first half (no wireline), valid in second half
+        sonic = np.full(n_samples, np.nan)
+        sonic[100:] = 150.0
+        sonic[100:150] = 100.0  # fast layer
+        # Density: same pattern
+        density = np.full(n_samples, np.nan)
+        density[100:] = 2.3
+
+        # Seismic covers full range
+        seismic = np.sin(np.linspace(0, 8 * np.pi, n_samples))
+
+        result = agent.compute_well_tie(
+            sonic_twt=twt,
+            sonic_values=sonic,
+            density_twt=twt,
+            density_values=density,
+            seismic_trace=seismic,
+            seismic_twt=twt,
+        )
+
+        assert result["n_samples"] > 0, "Should produce valid result from non-NaN window"
+        assert not np.isnan(result["correlation_coefficient"]), \
+            "Correlation must not be NaN"
+        # TWT range should reflect the valid window (400+ ms), not start at 0
+        assert result["twt_range"][0] >= 400.0 - dt_ms, \
+            f"TWT range should start at valid data (~400ms), got {result['twt_range'][0]}"
+
+    def test_all_nan_sonic_returns_empty_result(self):
+        """If sonic is entirely NaN, should return empty result, not crash."""
+        agent = self._make_agent()
+
+        n_samples = 100
+        dt_ms = 4.0
+        twt = np.arange(n_samples) * dt_ms
+
+        sonic = np.full(n_samples, np.nan)
+        density = np.full(n_samples, 2.3)
+        seismic = np.sin(np.linspace(0, 4 * np.pi, n_samples))
+
+        result = agent.compute_well_tie(
+            sonic_twt=twt,
+            sonic_values=sonic,
+            density_twt=twt,
+            density_values=density,
+            seismic_trace=seismic,
+            seismic_twt=twt,
+        )
+
+        assert result["n_samples"] == 0, "All-NaN input should return empty result"
+        assert result["correlation_coefficient"] == 0.0
+
+    def test_partial_nan_does_not_corrupt_impedance(self):
+        """Impedance computed from windowed data must contain no NaN."""
+        agent = self._make_agent()
+
+        sonic = np.array([np.nan, np.nan, 100.0, 150.0, 120.0])
+        density = np.array([np.nan, np.nan, 2.3, 2.5, 2.4])
+
+        # Filter valid window
+        valid = ~(np.isnan(sonic) | np.isnan(density))
+        impedance = agent.compute_impedance(sonic[valid], density[valid])
+
+        assert not np.any(np.isnan(impedance)), "Impedance from clean data must not contain NaN"
+        assert len(impedance) == 3
+
+
 class TestWellTieMassFunctionIntegration:
     """E2E: WellTieAgent result → well_seismic_tie_mass() → non-passthrough belief."""
 

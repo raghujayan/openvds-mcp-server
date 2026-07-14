@@ -20,9 +20,9 @@ from enum import Enum
 
 # Import Phase 1 Compute Agents
 try:
-    from .compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, InstantaneousAgent, LateralContinuityAgent, OutlierDetectorAgent, RMSAmplitudeAgent, SNRComputeAgent, SpectralDecompAgent, WellTieAgent, WindowExtractorAgent
+    from .compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, HorizonTrackAgent, InstantaneousAgent, LateralContinuityAgent, OutlierDetectorAgent, RMSAmplitudeAgent, SNRComputeAgent, SpectralDecompAgent, WellTieAgent, WindowExtractorAgent
 except ImportError:
-    from compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, InstantaneousAgent, LateralContinuityAgent, OutlierDetectorAgent, RMSAmplitudeAgent, SNRComputeAgent, SpectralDecompAgent, WellTieAgent, WindowExtractorAgent
+    from compute_agents import CoherenceComputeAgent, FormationTopAgent, GlobalSamplerAgent, HorizonTrackAgent, InstantaneousAgent, LateralContinuityAgent, OutlierDetectorAgent, RMSAmplitudeAgent, SNRComputeAgent, SpectralDecompAgent, WellTieAgent, WindowExtractorAgent
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,7 @@ class SeismicAgentManager:
         self.lateral_continuity_agent = LateralContinuityAgent(vds_client=openvds_tools)
         self.well_tie_agent = WellTieAgent(vds_client=openvds_tools)
         self.formation_top_agent = FormationTopAgent(vds_client=openvds_tools)
+        self.horizon_track_agent = HorizonTrackAgent(vds_client=openvds_tools)
         self.spectral_decomp_agent = SpectralDecompAgent(vds_client=openvds_tools)
         self.rms_amplitude_agent = RMSAmplitudeAgent(vds_client=openvds_tools)
         self.instantaneous_agent = InstantaneousAgent(vds_client=openvds_tools)

@@ -51,3 +51,15 @@ export async function deleteConversation(id: string): Promise<void> {
   const response = await fetch(`${API_URL}/api/conversations/${id}`, { method: 'DELETE' });
   if (!response.ok) throw new Error(`Failed to delete conversation: ${response.status}`);
 }
+
+export async function deleteAllConversations(): Promise<{ deleted_count: number }> {
+  const response = await fetch(`${API_URL}/api/conversations`, { method: 'DELETE' });
+  if (!response.ok) throw new Error(`Failed to delete all conversations: ${response.status}`);
+  return response.json();
+}
+
+export async function exportConversationPDF(id: string): Promise<Blob> {
+  const response = await fetch(`${API_URL}/api/conversations/${id}/export`);
+  if (!response.ok) throw new Error(`Failed to export conversation: ${response.status}`);
+  return response.blob();
+}

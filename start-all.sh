@@ -11,12 +11,27 @@ NC='\033[0m' # No Color
 # GeoAgent operator identity (shown in VERITY Activity provenance)
 export GEOAGENT_OPERATOR="Raghu Menon"
 
+# Phase 10: raw Volve well-marker directory (source of truth for formation-interval
+# resolution; the formation_* tools read this. Code stays generic — path is config here).
+export GEOAGENT_WELL_MARKERS_DIR="/Volumes/FATSO/VDS/Equinor/Volve/Fault_Well_Repo/Wells/Well_Markers"
+
 # Parse arguments
 RESET_MODE=false
-if [ "$1" == "--reset" ]; then
-    RESET_MODE=true
+REBUILD_MODE=false
+for arg in "$@"; do
+    case "$arg" in
+        --reset)  RESET_MODE=true ;;
+        --rebuild) REBUILD_MODE=true ;;
+    esac
+done
+
+if [ "$RESET_MODE" = true ]; then
     echo -e "${YELLOW}========================================${NC}"
     echo -e "${YELLOW}RESET MODE: Complete clean restart${NC}"
+    echo -e "${YELLOW}========================================${NC}"
+elif [ "$REBUILD_MODE" = true ]; then
+    echo -e "${YELLOW}========================================${NC}"
+    echo -e "${YELLOW}REBUILD MODE: Rebuild Docker image${NC}"
     echo -e "${YELLOW}========================================${NC}"
 else
     echo -e "${GREEN}========================================${NC}"
@@ -138,13 +153,22 @@ start_docker_services() {
         echo -e "    ${YELLOW}→ Connect VPN to access Interpretation Group data${NC}"
     fi
 
-    # Stop existing MCP container
-    docker rm -f openvds-mcp-server 2>/dev/null || true
+    # Stop ALL containers running from the MCP image — prevents rogue containers
+    # from manual docker run commands or failed restarts
+    ROGUE_CONTAINERS=$(docker ps -a --filter "ancestor=openvds-mcp-server:latest" --format "{{.Names}}" 2>/dev/null)
+    if [ -n "$ROGUE_CONTAINERS" ]; then
+        echo -e "${YELLOW}Stopping MCP containers: ${ROGUE_CONTAINERS//$'\n'/, }${NC}"
+        echo "$ROGUE_CONTAINERS" | xargs -I{} docker rm -f {} 2>/dev/null || true
+    fi
 
-    # Build MCP image if needed
-    if ! docker images | grep -q openvds-mcp-server; then
+    # Build MCP image (rebuild if --rebuild flag, or if image doesn't exist)
+    if [ "$REBUILD_MODE" = true ] || ! docker images | grep -q openvds-mcp-server; then
         echo -e "${YELLOW}Building OpenVDS MCP server image...${NC}"
-        docker build -t openvds-mcp-server:latest . 2>&1 | tail -5
+        cd "${PROJECT_ROOT}"
+        docker build --platform linux/amd64 -t openvds-mcp-server:latest . 2>&1 | tail -5
+        echo -e "${GREEN}✓ Image rebuilt${NC}"
+    else
+        echo -e "${GREEN}✓ OpenVDS MCP image exists (use --rebuild to force rebuild)${NC}"
     fi
 
     # Start MCP container with detected mounts
@@ -188,13 +212,13 @@ start_docker_services() {
 # Function to build OpenVDS MCP Docker image if needed
 build_mcp_image() {
     echo -e "\n${YELLOW}Checking OpenVDS MCP Docker image...${NC}"
-    if ! docker images | grep -q openvds-mcp-server; then
+    if [ "$REBUILD_MODE" = true ] || ! docker images | grep -q openvds-mcp-server; then
         echo -e "${YELLOW}Building OpenVDS MCP server image...${NC}"
         cd "${PROJECT_ROOT}"
-        docker-compose build openvds-mcp
+        docker build --platform linux/amd64 -t openvds-mcp-server:latest . 2>&1 | tail -5
         echo -e "${GREEN}✓ OpenVDS MCP image built${NC}"
     else
-        echo -e "${GREEN}✓ OpenVDS MCP image exists${NC}"
+        echo -e "${GREEN}✓ OpenVDS MCP image exists (use --rebuild to force)${NC}"
     fi
 }
 
@@ -230,7 +254,14 @@ start_backend() {
     export MCP_SERVER_PATH="docker"
     export MCP_SERVER_ARGS="exec,-i,-e,ACTIVE_VDS_SOURCE=fatso,-e,ES_ENABLED=true,-e,ES_URL=http://host.docker.internal:9200,-e,ES_INDEX=vds-metadata,-e,HUE_LICENSE_FILE=5053@license.cloud.bluware.com,openvds-mcp-server,python3,src/openvds_mcp_server.py"
     
-    python -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 2>&1 | tee /tmp/backend.log &
+    # Use venv Python — system Python lacks pandas/pyarrow needed by osdu_get_well_logs
+    BACKEND_DIR="${PROJECT_ROOT}/mcp-ui-client/backend"
+    if [ -f "$BACKEND_DIR/venv/bin/python3" ]; then
+        "$BACKEND_DIR/venv/bin/python3" -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 2>&1 | tee /tmp/backend.log &
+    else
+        echo -e "${YELLOW}⚠ venv not found at $BACKEND_DIR/venv — falling back to system python${NC}"
+        python3 -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0 2>&1 | tee /tmp/backend.log &
+    fi
     BACKEND_PID=$!
 
     # Wait a bit and check if it's running
@@ -318,6 +349,8 @@ show_status() {
     echo -e "\n${YELLOW}Commands:${NC}"
     echo -e "  Stop all:        ./stop-all.sh"
     echo -e "  Restart:         ./start-all.sh"
+    echo -e "  Rebuild image:   ./start-all.sh --rebuild"
+    echo -e "                   (Rebuilds Docker image after src/ changes outside mount)"
     echo -e "  Complete reset:  ./start-all.sh --reset"
     echo -e "                   (Stops all services, restarts Docker to clear cache)"
 

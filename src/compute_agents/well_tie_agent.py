@@ -99,6 +99,7 @@ class WellTieAgent(BaseComputeAgent):
         seismic_twt: np.ndarray,
         wavelet_freq_hz: float = 25.0,
         max_shift_samples: int = 20,
+        twt_window: Optional[tuple] = None,
     ) -> Dict[str, Any]:
         """Compute well-to-seismic synthetic tie.
 
@@ -114,6 +115,10 @@ class WellTieAgent(BaseComputeAgent):
             seismic_twt: TWT values for seismic trace samples (ms).
             wavelet_freq_hz: Ricker wavelet dominant frequency (Hz).
             max_shift_samples: Maximum lag for cross-correlation search.
+            twt_window: Optional (min_ms, max_ms) to scope the tie to a formation
+                interval (e.g. Hugin top–base). The overlap window is intersected
+                with this range; a window that doesn't overlap the data yields an
+                empty (no-tie) result.
 
         Returns:
             Dict with correlation_coefficient, time_shift_ms, synthetic_trace,
@@ -126,9 +131,32 @@ class WellTieAgent(BaseComputeAgent):
         seismic_trace = np.asarray(seismic_trace, dtype=np.float64)
         seismic_twt = np.asarray(seismic_twt, dtype=np.float64)
 
+        # Filter to valid-data windows only.  Petrophysical logs often
+        # cover only part of the well (e.g. wireline run in the deeper
+        # section).  Passing NaN regions to np.interp would propagate NaN
+        # through impedance → reflectivity → correlation.
+        sonic_valid = ~np.isnan(sonic_values)
+        if not np.any(sonic_valid):
+            logger.warning("Sonic log is entirely NaN — cannot compute tie")
+            return self._empty_result()
+        sonic_twt = sonic_twt[sonic_valid]
+        sonic_values = sonic_values[sonic_valid]
+
+        density_valid = ~np.isnan(density_values)
+        if not np.any(density_valid):
+            logger.warning("Density log is entirely NaN — cannot compute tie")
+            return self._empty_result()
+        density_twt = density_twt[density_valid]
+        density_values = density_values[density_valid]
+
         # Determine the common TWT range across all inputs
         twt_min = max(sonic_twt.min(), density_twt.min(), seismic_twt.min())
         twt_max = min(sonic_twt.max(), density_twt.max(), seismic_twt.max())
+
+        # Optionally scope the tie to a formation interval (TWT window).
+        if twt_window is not None:
+            twt_min = max(twt_min, float(twt_window[0]))
+            twt_max = min(twt_max, float(twt_window[1]))
 
         if twt_max <= twt_min:
             logger.warning("No overlapping TWT range between logs and seismic")

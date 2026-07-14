@@ -31,5 +31,6 @@
     "sdms_base_path": "/seistore-svc/api/v3"
   },
   "thresholds": {},
-  "activity_sync_enabled": true
+  "activity_sync_enabled": true,
+  "validation_rules": {}
 }

@@ -335,6 +335,72 @@ class TestWellTieEndToEnd:
         # Performance: should complete in <5 seconds
         assert elapsed < 5.0, f"Well tie took {elapsed:.1f}s, expected <5s"
 
+    def test_well_tie_renders_image_from_real_data(self):
+        """Phase A: a real tie (real DT+RHOB+checkshots) renders to a valid PNG.
+
+        Exercises create_well_tie_image on arrays produced from real Volve data —
+        the Panel 1 "Well-to-Seismic Tie" demo image. Spec: docs/PHASE_WELLTIE_IMAGE_SDD.md
+        """
+        from src.compute_agents.well_tie_agent import WellTieAgent
+        from src.seismic_viz import get_visualizer
+
+        log_data = _sync_post("/api/tools/osdu/get-well-logs", {
+            "well_name": WELL_TIE_WELL, "curves": ["DT", "RHOB"],
+        })
+        assert "error" not in log_data, f"Log fetch error: {log_data.get('error')}"
+        cs_data = _sync_post("/api/tools/osdu/get-well-checkshots", {
+            "well_name": WELL_TIE_WELL,
+        })
+        assert "error" not in cs_data, f"Checkshot fetch error: {cs_data.get('error')}"
+
+        checkshots = cs_data["checkshots"]
+        cs_md = np.array([c["md"] for c in checkshots])
+        cs_twt = np.array([c["twt"] for c in checkshots])
+        curves = log_data["curves"]
+        depth = np.array(curves["DEPTH"], dtype=float)
+        dt_values = np.array([float(v) if v is not None else np.nan for v in curves["DT"]])
+        rhob_values = np.array([float(v) if v is not None else np.nan for v in curves["RHOB"]])
+
+        valid = (~np.isnan(dt_values) & ~np.isnan(rhob_values)
+                 & (dt_values > 30) & (dt_values < 500)
+                 & (rhob_values > 1.0) & (rhob_values < 3.5))
+        depth_v, dt_v, rhob_v = depth[valid], dt_values[valid], rhob_values[valid]
+        in_range = (depth_v >= cs_md.min()) & (depth_v <= cs_md.max())
+        depth_v, dt_v, rhob_v = depth_v[in_range], dt_v[in_range], rhob_v[in_range]
+        sonic_twt = np.interp(depth_v, cs_md, cs_twt)
+
+        agent = WellTieAgent(vds_client=None)
+        seis_twt = np.arange(sonic_twt.min(), sonic_twt.max(), 2.0)
+        dt_seis = np.interp(seis_twt, sonic_twt, dt_v)
+        rhob_seis = np.interp(seis_twt, sonic_twt, rhob_v)
+        rc = agent.compute_reflectivity(agent.compute_impedance(dt_seis, rhob_seis))
+        synthetic = np.convolve(rc, agent.ricker_wavelet(freq_hz=25.0, dt_ms=2.0, length_ms=200.0), mode="same")
+
+        result = agent.compute_well_tie(
+            sonic_twt=sonic_twt, sonic_values=dt_v,
+            density_twt=sonic_twt, density_values=rhob_v,
+            seismic_trace=synthetic, seismic_twt=seis_twt[:len(synthetic)],
+            wavelet_freq_hz=25.0,
+        )
+        assert result["n_samples"] >= 5 and result["synthetic_trace"] and result["seismic_trace"]
+
+        render_start = time.time()
+        png = get_visualizer().create_well_tie_image(
+            synthetic_trace=result["synthetic_trace"],
+            seismic_trace=result["seismic_trace"],
+            twt_range=result["twt_range"],
+            well_name=WELL_TIE_WELL,
+            correlation_coefficient=result["correlation_coefficient"],
+            time_shift_ms=result["time_shift_ms"],
+            wavelet_freq_hz=25.0,
+        )
+        render_elapsed = time.time() - render_start
+
+        assert png[:8] == b"\x89PNG\r\n\x1a\n", "Tie image must be a valid PNG"
+        assert len(png) > 5000, "Tie PNG should have real content"
+        # Perf baseline: rendering a real tie image is fast.
+        assert render_elapsed < 3.0, f"Tie render took {render_elapsed:.2f}s, expected <3s"
+
 
 # ============================================================================
 # 5E: Formation top confirmation end-to-end

@@ -28,6 +28,16 @@ ENV/
 env/
 .venv
 
+# Backups / scratch
+*.bak
+TempDocs/
+.claude/
+
+# Demo tooling artifacts
+tools/node_modules/
+tools/downloads/
+tools/videos/
+
 # IDE
 .vscode/
 .idea/

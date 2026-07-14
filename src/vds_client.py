@@ -32,6 +32,7 @@ try:
     from src.data_integrity import get_integrity_agent
     from src.vds_connection import VDSConnectionResolver, parse_vds_source
     from src.survey_resolver import SurveyResolver
+    from src.z_window import resolve_z_window_for_axis
 except ImportError:
     # Fallback for when running as script (python src/file.py)
     from mount_health import MountHealthChecker, MountHealthStatus
@@ -41,6 +42,7 @@ except ImportError:
     from data_integrity import get_integrity_agent
     from vds_connection import VDSConnectionResolver, parse_vds_source
     from survey_resolver import SurveyResolver
+    from z_window import resolve_z_window_for_axis
 
 logger = logging.getLogger("vds-client")
 
@@ -1197,7 +1199,8 @@ class VDSClient:
         survey_id: str,
         inline_number: int,
         sample_range: Optional[List[int]] = None,
-        return_data: bool = False
+        return_data: bool = False,
+        return_array: bool = False
     ) -> Dict[str, Any]:
         """
         Extract an inline slice from a survey using REAL OpenVDS data access
@@ -1365,6 +1368,13 @@ class VDSClient:
                     result["provenance"] = integrity_agent.create_provenance_record(
                         buffer, source_info, extraction_params
                     )
+
+            # Internal compute callers (e.g. horizon tracking) need the FULL-resolution
+            # [crosslines, samples] array regardless of the JSON payload cap above — they
+            # process it in-process and never serialize it back to the model. Hand over the
+            # raw ndarray, not a JSON list.
+            if return_array:
+                result["data_array"] = buffer
 
             return result
 
@@ -1721,7 +1731,76 @@ class VDSClient:
                 exc_info=True
             )
             return {"error": f"Data extraction failed: {str(e)}"}
-    
+
+    async def extract_interval_volume(
+        self,
+        survey_id: str,
+        twt_bounds: Optional[List[float]] = None,
+        tvdss_bounds: Optional[List[float]] = None,
+        inline_range: Optional[List[int]] = None,
+        crossline_range: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """Crop a VDS to a formation interval's Z-window.
+
+        Auto-selects time (TWT) vs depth (TVDSS) and the depth-sign convention from the
+        VDS's OWN sample axis (read from metadata, never hardcoded), and refuses to crop
+        on a domain mismatch (e.g. depth metres into a time-domain volume) rather than
+        producing a wrong-but-plausible result. Inline/crossline default to the full
+        survey extent so the crop is purely in Z.
+
+        Args:
+            survey_id: Survey identifier or VDS path / sd:// URL.
+            twt_bounds: [top, base] two-way time in ms (from the checkshot bridge).
+            tvdss_bounds: [top, base] TVD sub-sea in m (negative below datum).
+            inline_range / crossline_range: optional world-coordinate ranges; default full.
+        """
+        survey = await self.get_survey_metadata(survey_id, include_stats=False)
+        if "error" in survey:
+            return survey
+
+        # Read the Z-axis descriptor directly from the VDS layout — the authoritative
+        # source for name/unit/coordinate-range. (ES-backed metadata for sd:// surveys
+        # often returns sample_unit/sample_axis as null, so we cannot rely on the dict.)
+        if not HAS_OPENVDS:
+            return {"error": "OpenVDS not available — cannot read VDS Z-axis for interval crop."}
+        try:
+            vds_handle = self._get_vds_handle(survey_id)
+            if not vds_handle:
+                return {"error": "Failed to open VDS file for interval crop."}
+            layout = openvds.getLayout(vds_handle)
+            sample_axis = layout.getAxisDescriptor(self.SAMPLE_DIM)
+            axis_name = sample_axis.getName()
+            axis_unit = sample_axis.getUnit()
+            axis_min = sample_axis.getCoordinateMin()
+            axis_max = sample_axis.getCoordinateMax()
+        except Exception as e:
+            logger.error(f"Failed to read VDS Z-axis for {survey_id}: {e}", exc_info=True)
+            return {"error": f"Failed to read VDS Z-axis: {str(e)}"}
+
+        resolved = resolve_z_window_for_axis(
+            axis_name,
+            axis_unit,
+            axis_min,
+            axis_max,
+            twt_bounds=tuple(twt_bounds) if twt_bounds else None,
+            tvdss_bounds=tuple(tvdss_bounds) if tvdss_bounds else None,
+        )
+        if "error" in resolved:
+            return resolved
+
+        il = inline_range or survey["inline_range"]
+        xl = crossline_range or survey["crossline_range"]
+
+        result = await self.extract_volume_subset(
+            survey_id, il, xl, sample_range=[resolved["z_min"], resolved["z_max"]],
+        )
+        if "error" in result:
+            return result
+
+        result["extraction_type"] = "formation_interval_volume"
+        result["z_window"] = resolved  # domain, z_min/z_max, unit, convention, clamped — provenance
+        return result
+
     async def extract_inline_image(
         self,
         survey_id: str,

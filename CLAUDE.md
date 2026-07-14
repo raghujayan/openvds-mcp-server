@@ -6,6 +6,14 @@ Claude MUST NOT make interpretive claims (fault presence, anomaly characterizati
 
 When building new features: **always check whether the required compute tools exist before implementing the feature.** If tools are missing, flag it immediately — do not proceed with a feature that would force Claude to "eyeball" results. Create the compute tools first.
 
+**Well-data source of truth (decided 2026-05-28, Phase 10):** for formation markers and
+checkshots, the raw `*_Marker.txt` / `Well_Checkshots/*` files under the Volve well repo are
+authoritative. OSDU `WellboreMarkerSet` records are a **lossy derivative** — they drop
+`occurrence` and FP/NR flags, store only name + MD, and inherit the marker-parser truncation
+bug (so a `MarkerName:Hugin*` search silently misses `15/9-17`). Formation-interval resolution
+reads raw files, not OSDU; OSDU is at most a secondary cross-check. Spec:
+`docs/PHASE10_FORMATION_INTERVAL_SDD.md`.
+
 ## RULE #2 — Real Data System Tests (MANDATORY)
 
 Any change that touches seismic compute tools, MCP tool registration, mass function routing, or the chat interceptor **must** include a system-level test against real seismic data via OSDU/SDMS. Never rely solely on mocked tool results or synthetic numpy arrays for final validation. The system test must exercise the full pipeline: MCP tool call → compute agent → real VDS data → tool result → interceptor → mass function → non-passthrough belief.
@@ -21,9 +29,35 @@ Any change that touches mass functions, DS combination logic, the chat intercept
 
 **Baselines are computed, not invented.** Run `python3 -m verity.tests.compute_demo_baselines` to recompute baselines after intentional changes. Update the `_S*_BASELINES` dicts in `test_demo_scenarios.py` with the new values. Never hand-pick thresholds to make tests pass — the baselines must come from the computation script.
 
+## Test Levels and When to Run
+
+| Level | Marker | Command | When to run |
+|-------|--------|---------|-------------|
+| **Unit** | (none) | `pytest verity/tests/ tests/test_well_tie_agent.py` | Every change — pure math, algorithms, enforcement logic. < 1s. |
+| **Integration** | (none) | `pytest mcp-ui-client/backend/tests/` | Every change — API endpoints with mocked OSDU. < 1s. |
+| **System** | `@pytest.mark.system` | `pytest -m system` | Before merge, after any tool/pipeline/DDMS change. Hits real OSDU. ~13s. |
+| **Eval** | `@pytest.mark.eval` | `pytest -m eval` | Pre-demo, pre-release, after chat handler or validation changes. Claude in the loop. ~8 min, ~$1-3. |
+
+**When the user says "run eval tests"**: run BOTH system AND eval levels (`pytest -m "system or eval"`).
+
+**Proactively suggest running system+eval tests when:**
+- Any change to the chat handler, validation wrapper, or chat interceptor
+- Any change to mass functions, DS combination, or rule engine
+- Any change to MCP tool definitions or compute agents
+- Before a demo or release
+- After fixing a bug found by an eval test
+
+**Key test files:**
+- `verity/tests/test_demo_scenarios.py` — unit-level DS math (20 tests, 0.05s)
+- `tests/test_well_tie_agent.py` — well tie algorithm (15 tests)
+- `tests/test_well_tie_system.py` — full pipeline with real OSDU data (9 tests, @system)
+- `tests/test_demo_scenarios_eval.py` — Claude-in-the-loop demo scenarios (5 tests, @eval)
+- `mcp-ui-client/backend/tests/test_chat_validation.py` — enforcement blocking + remediation (9 tests)
+- `mcp-ui-client/backend/tests/test_osdu_tools.py` — OSDU API with mocks (24 tests)
+
 ## Gotchas
 
-- MCP server code is baked into the Docker image, not mounted. **Rebuild the Docker image** to pick up changes.
+- MCP server `src/` is mounted RO into Docker (`./src:/app/src:ro`). Code changes are live on disk but the running Python process has old code in memory — restart the stack via `./start-all.sh` to reload. Use `./start-all.sh --rebuild` only when dependencies change (requirements.txt, Dockerfile).
 - VDS tolerance: Tol=1 ≈ 8-bit. TrueLossless (not "TrueLossless**e**"). Higher tolerance narrows preserved frequency band like a bandpass filter.
 - No AI self-validation (ADR-004) — all validation is deterministic rules + DS math. Auto-remediation uses Claude with a *new* prompt and constraints, not self-grading.
 - Remediated Activity Instances carry higher m(Θ) than non-remediated (residual uncertainty from initial failure).

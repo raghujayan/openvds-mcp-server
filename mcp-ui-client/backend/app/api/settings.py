@@ -215,6 +215,78 @@ async def reset_thresholds() -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/validation-rules")
+async def get_validation_rules() -> Dict[str, Any]:
+    """
+    List every known validation rule with its effective enabled state.
+
+    Returns [{rule_id, name, category, tier, source, source_url,
+             default_enabled, enabled}].
+    `enabled` is the effective state (user override or default).
+    """
+    try:
+        from verity.core.rule_engine import _MVP_RULES
+        store = get_settings_store()
+        overrides = store.get_rule_overrides()
+        rules_out = []
+        for rule, _ in _MVP_RULES:
+            rid = rule.rule_id
+            rules_out.append({
+                "rule_id": rid,
+                "name": rule.name or rid,
+                "category": rule.category,
+                "tier": rule.enforcement_tier,
+                "trigger_condition": rule.trigger_condition,
+                "source": rule.source,
+                "source_url": rule.source_url,
+                "default_enabled": rule.default_enabled,
+                "enabled": overrides.get(rid, rule.default_enabled),
+            })
+        return {"rules": rules_out}
+    except Exception as e:
+        logger.error(f"Error getting validation rules: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/validation-rules")
+async def update_validation_rules(request: Request) -> Dict[str, Any]:
+    """
+    Partial-update validation rule enabled state.
+
+    Accepts {rule_id: bool}. Omitted rule_ids keep their current override.
+    Takes effect on the next validation run — no restart needed.
+    """
+    try:
+        body = await request.json()
+        # Coerce: only accept known rule_ids and bool values
+        from verity.core.rule_engine import _MVP_RULES
+        known = {rule.rule_id for rule, _ in _MVP_RULES}
+        cleaned: Dict[str, bool] = {}
+        for rid, val in body.items():
+            if rid in known and isinstance(val, bool):
+                cleaned[rid] = val
+        store = get_settings_store()
+        store.set_rule_overrides(cleaned)
+        logger.info(f"Validation rule overrides updated: {cleaned}")
+        return {"success": True, "updated": list(cleaned.keys())}
+    except Exception as e:
+        logger.error(f"Error updating validation rules: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/validation-rules/reset")
+async def reset_validation_rules() -> Dict[str, Any]:
+    """Clear all rule overrides; every rule returns to its default_enabled."""
+    try:
+        store = get_settings_store()
+        store.reset_rule_overrides()
+        logger.info("Validation rule overrides cleared")
+        return {"success": True, "message": "All rules reverted to defaults"}
+    except Exception as e:
+        logger.error(f"Error resetting validation rules: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/datahub/providers")
 async def list_datahub_providers() -> Dict[str, Any]:
     """

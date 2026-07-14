@@ -58,6 +58,14 @@ _OSDU_TOOLS = {
     "osdu_get_well_checkshots",
 }
 
+# Source-of-truth tools: resolve formations from the raw marker/checkshot files, which are
+# authoritative regardless of session mode (OSDU is a lossy derivative — see project
+# CLAUDE.md, RULE #1). Available in every mode.
+_FORMATION_TOOLS = {
+    "formation_resolve_name",
+    "formation_get_interval",
+}
+
 
 class DataSourceMode(BaseModel):
     """Session data source mode."""
@@ -94,6 +102,10 @@ def is_tool_allowed(
         True if the tool is allowed in this mode
     """
     if mode == "mixed":
+        return True
+
+    # Source-of-truth formation tools are always available (raw files, not OSDU).
+    if tool_name in _FORMATION_TOOLS:
         return True
 
     if mode == "osdu":

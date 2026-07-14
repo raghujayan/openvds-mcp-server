@@ -18,3 +18,6 @@ export { LineagePanel } from './LineagePanel';
 export { OSDUActivityTab } from './OSDUActivityTab';
 export { ThresholdPanel } from './ThresholdPanel';
 export { ConversationSidebar } from './ConversationSidebar';
+export { ExportDialog } from './ExportDialog';
+export { ValidatorFlaggedPanel } from './ValidatorFlaggedPanel';
+export { ValidationRulesPanel } from './ValidationRulesPanel';

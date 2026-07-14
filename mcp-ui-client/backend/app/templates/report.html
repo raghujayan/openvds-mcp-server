@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<style>
+  @page {
+    size: A4;
+    margin: 2cm 2.5cm;
+    @bottom-center {
+      content: "Page " counter(page) " of " counter(pages);
+      font-size: 9px;
+      color: #888;
+    }
+    @top-right {
+      content: "GeoAgent Report";
+      font-size: 9px;
+      color: #888;
+    }
+  }
+
+  body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #222;
+  }
+
+  h1 { font-size: 22px; margin-bottom: 4px; color: #1a1a2e; }
+  h2 { font-size: 16px; color: #1a1a2e; border-bottom: 2px solid #1a1a2e; padding-bottom: 4px; margin-top: 24px; }
+  h3 { font-size: 13px; color: #333; margin-top: 16px; }
+
+  .cover { text-align: center; padding-top: 120px; page-break-after: always; }
+  .cover h1 { font-size: 28px; margin-bottom: 8px; }
+  .cover .subtitle { font-size: 14px; color: #555; margin-bottom: 24px; }
+  .cover .branding { font-size: 12px; color: #888; margin-top: 40px; }
+  .cover .confidence-badge {
+    display: inline-block;
+    margin-top: 30px;
+    padding: 12px 24px;
+    border: 2px solid #1a1a2e;
+    border-radius: 8px;
+  }
+  .cover .confidence-badge .label { font-size: 11px; color: #666; }
+  .cover .confidence-badge .value { font-size: 24px; font-weight: bold; color: #1a1a2e; }
+
+  /* Summary table */
+  .summary-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+  .summary-table th { background: #f0f0f5; text-align: left; padding: 6px 10px; font-size: 10px; text-transform: uppercase; color: #555; }
+  .summary-table td { padding: 6px 10px; border-bottom: 1px solid #eee; }
+
+  /* Message blocks */
+  .message { margin: 12px 0; padding: 10px 14px; border-radius: 6px; }
+  .message-user { background: #f0f4ff; border-left: 3px solid #4a7cf7; }
+  .message-assistant { background: #f8f8f8; border-left: 3px solid #1a1a2e; }
+  .message .role { font-size: 9px; text-transform: uppercase; color: #888; margin-bottom: 4px; }
+  .message .text { line-height: 1.6; }
+  .message .text p { margin: 4px 0; }
+  .message .text ul, .message .text ol { margin: 4px 0 4px 20px; }
+  .message .text code { background: rgba(0,0,0,0.06); padding: 1px 4px; border-radius: 3px; font-size: 10px; }
+  .message .text pre { background: #f5f5f5; padding: 8px; border-radius: 4px; overflow-x: auto; font-size: 10px; }
+  .message .text table { border-collapse: collapse; margin: 6px 0; font-size: 10px; }
+  .message .text table th, .message .text table td { border: 1px solid #ddd; padding: 4px 8px; }
+  .message-user .text { white-space: pre-wrap; }
+  .message .timestamp { font-size: 9px; color: #aaa; margin-top: 4px; }
+
+  /* Images */
+  .report-image { margin: 10px 0; text-align: center; }
+  .report-image img { max-width: 100%; height: auto; border: 1px solid #ddd; }
+  .report-image .caption { font-size: 10px; color: #666; margin-top: 4px; font-style: italic; }
+
+  /* Evidence table */
+  .evidence-table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 10px; }
+  .evidence-table th { background: #1a1a2e; color: white; padding: 6px 8px; text-align: left; }
+  .evidence-table td { padding: 6px 8px; border-bottom: 1px solid #eee; }
+  .evidence-table tr:nth-child(even) { background: #fafafa; }
+
+  /* Confidence footer per response */
+  .confidence-footer { font-size: 10px; color: #555; margin-top: 6px; padding: 4px 8px; background: #f5f5f5; border-radius: 4px; }
+
+  /* Validator flagged panel */
+  .validator-panel { margin: 4px 0 12px 0; padding: 8px 10px; background: #fafafa; border-left: 3px solid #999; border-radius: 3px; font-size: 10px; }
+  .validator-panel.has-critical { border-left-color: #c62828; background: #ffebee; }
+  .validator-panel.has-warning { border-left-color: #f57f17; background: #fff8e1; }
+  .validator-panel.all-pass { border-left-color: #2e7d32; background: #e8f5e9; }
+  .validator-panel .title { font-weight: 600; color: #1a1a2e; margin-bottom: 4px; }
+  .validator-panel .support-pill { float: right; font-family: monospace; color: #555; font-size: 9px; }
+  .validator-panel .rule { padding: 4px 6px; margin: 3px 0; background: rgba(255,255,255,0.7); border-radius: 2px; }
+  .validator-panel .rule .rule-head { font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
+  .validator-panel .rule .rule-head.critical { color: #c62828; }
+  .validator-panel .rule .rule-head.warning { color: #f57f17; }
+  .validator-panel .rule .rule-id { color: #777; font-family: monospace; margin-left: 6px; }
+  .validator-panel .rule .rule-source { float: right; color: #777; font-style: italic; font-weight: normal; text-transform: none; letter-spacing: 0; font-size: 9px; }
+  .validator-panel .rule .rule-msg { color: #333; font-size: 10px; line-height: 1.3; }
+  .validator-panel .passed-count { color: #666; font-size: 9px; margin-top: 4px; }
+
+  /* Recommendations */
+  .recommendation { padding: 6px 10px; margin: 4px 0; background: #fff8e1; border-left: 3px solid #ffa000; font-size: 10px; }
+  .recommendation .projected { color: #555; font-style: italic; }
+
+  /* Conflict / agreement badges */
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 600; }
+  .badge-green  { background: #e8f5e9; color: #2e7d32; }
+  .badge-yellow { background: #fff8e1; color: #f57f17; }
+  .badge-red    { background: #ffebee; color: #c62828; }
+
+  /* Evidence category pills */
+  .category-pill { display: inline-block; padding: 2px 8px; margin: 2px 3px; background: #e8eaf6; color: #1a1a2e; border-radius: 12px; font-size: 10px; }
+
+  /* DAG visualization */
+  .dag-image { text-align: center; margin: 16px 0; }
+  .dag-image img { max-width: 100%; height: auto; }
+
+  /* Provenance */
+  .provenance { font-size: 10px; color: #666; }
+  .provenance td { padding: 3px 10px; }
+
+  .page-break { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<!-- ===== COVER PAGE ===== -->
+<div class="cover">
+  <h1>{{ title }}</h1>
+  <div class="subtitle">Interpretation Report</div>
+  <div class="subtitle">
+    {% if created_at %}{{ created_at.strftime('%B %d, %Y') }}{% endif %}
+    {% if updated_at and created_at != updated_at %} &mdash; {{ updated_at.strftime('%B %d, %Y') }}{% endif %}
+  </div>
+
+  {% if summary.belief is not none %}
+  <div class="confidence-badge">
+    <div class="label">Evidence Support</div>
+    <div class="value">{{ "%.0f"|format(summary.belief * 100) }}% &mdash; {{ "%.0f"|format(summary.plausibility * 100) }}%</div>
+    {% if summary.conflict_label %}
+    <div class="label">
+      <span class="badge badge-{{ summary.conflict_level }}">{{ summary.conflict_label }}</span>
+      &nbsp; {{ summary.ignorance_label }}
+    </div>
+    {% if summary.conflict_detail %}
+    <div class="label">{{ summary.conflict_detail }}</div>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="branding">
+    GeoAgent &mdash; Verifiable Agentic AI for Subsurface<br>
+    Session ID: {{ conversation_id }}
+  </div>
+</div>
+
+<!-- ===== SECTION 1: EXECUTIVE SUMMARY ===== -->
+<h2>1. Executive Summary</h2>
+
+<table class="summary-table">
+  <tr><th>Metric</th><th>Value</th></tr>
+  <tr>
+    <td>Evidence Gathered</td>
+    <td>
+      {{ summary.node_count }} sources &mdash;
+      {% for cat, count in summary.evidence_by_category.items() %}
+      <span class="category-pill">{{ cat }}: {{ count }}</span>
+      {% endfor %}
+    </td>
+  </tr>
+  <tr><td>Analysis Types</td><td>{{ summary.plain_evidence_types | join(', ') }}</td></tr>
+  {% if summary.belief is not none %}
+  <tr><td>Evidence Support</td><td>{{ "%.0f"|format(summary.belief * 100) }}% &mdash; {{ "%.0f"|format(summary.plausibility * 100) }}%</td></tr>
+  <tr>
+    <td>Source Agreement</td>
+    <td>
+      <span class="badge badge-{{ summary.conflict_level }}">{{ summary.conflict_label }}</span>
+      <span style="font-size:9px;color:#999;"> (K={{ "%.2f"|format(summary.conflict_k or 0) }})</span>
+      {% if summary.conflict_detail %}<br>{{ summary.conflict_detail }}{% endif %}
+    </td>
+  </tr>
+  <tr><td>Remaining Uncertainty</td><td>{{ summary.ignorance_label }}</td></tr>
+  {% endif %}
+  <tr><td>Quality Corrections</td><td>{{ summary.remediation_label }}</td></tr>
+</table>
+
+{% if summary.recommendations %}
+<h3>Recommendations</h3>
+{% for rec in summary.recommendations %}
+<div class="recommendation">
+  <strong>{{ rec.action }}</strong> &mdash; {{ rec.reason }}
+  {% if rec.projected_range %}<span class="projected"> &rarr; projected Evidence Support: {{ rec.projected_range }}</span>{% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
+<!-- ===== SECTION 2: INTERPRETATION RECORD ===== -->
+<h2 class="page-break">2. Interpretation Record</h2>
+
+{% for msg in messages %}
+<div class="message message-{{ msg.role }}">
+  <div class="role">{{ msg.role }}</div>
+  {% if msg.is_final_assistant and msg.validation_rules %}
+  {% set failed_rules = msg.validation_rules | rejectattr('passed') | list %}
+  {% set passed_rules = msg.validation_rules | selectattr('passed') | list %}
+  {% set has_critical = failed_rules | selectattr('tier', 'equalto', 'CRITICAL') | list %}
+  <div class="validator-panel {% if has_critical %}has-critical{% elif failed_rules %}has-warning{% else %}all-pass{% endif %}">
+    {% if msg.belief is not none %}
+    <span class="support-pill">
+      Evidence Support: {{ "%.0f"|format(msg.belief * 100) }}%{% if msg.plausibility is not none %} &mdash; {{ "%.0f"|format(msg.plausibility * 100) }}%{% endif %}
+    </span>
+    {% endif %}
+    <div class="title">
+      What the validator flagged
+      &mdash;
+      {% if failed_rules %}
+        {{ failed_rules | length }} rule{{ 's' if failed_rules | length != 1 else '' }} failed
+      {% else %}
+        all {{ passed_rules | length }} rules passed
+      {% endif %}
+    </div>
+    {% for rule in failed_rules %}
+    <div class="rule">
+      <div class="rule-head {% if rule.tier == 'CRITICAL' %}critical{% else %}warning{% endif %}">
+        {{ rule.tier }}
+        <span class="rule-id">{{ rule.rule_id }}</span>
+        {% if rule.source %}
+        <span class="rule-source">Source: {{ rule.source }}</span>
+        {% endif %}
+      </div>
+      <div class="rule-msg">{{ rule.message }}</div>
+    </div>
+    {% endfor %}
+    {% if failed_rules and passed_rules %}
+    <div class="passed-count">+ {{ passed_rules | length }} other rule{{ 's' if passed_rules | length != 1 else '' }} passed</div>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="text">{{ msg.text }}</div>
+  {% for img in msg.images %}
+  <div class="report-image">
+    <img src="data:{{ img.media_type }};base64,{{ img.data_b64 }}" alt="{{ img.caption }}">
+    <div class="caption">{{ img.caption }}</div>
+  </div>
+  {% endfor %}
+  {% if msg.timestamp %}
+  <div class="timestamp">{{ msg.timestamp.strftime('%H:%M:%S UTC') }}</div>
+  {% endif %}
+</div>
+{% endfor %}
+
+<!-- ===== SECTION 3: EVIDENCE CHAIN ===== -->
+<h2 class="page-break">3. Evidence Chain</h2>
+
+{% if dag_image_b64 %}
+<div class="dag-image">
+  <img src="data:image/png;base64,{{ dag_image_b64 }}" alt="Lineage DAG">
+</div>
+{% endif %}
+
+{% if evidence_nodes %}
+<table class="evidence-table">
+  <tr>
+    <th>#</th>
+    <th>Tool</th>
+    <th>Evidence Group</th>
+    <th>Belief</th>
+    <th>Plausibility</th>
+    <th>Status</th>
+  </tr>
+  {% for node in evidence_nodes %}
+  <tr>
+    <td>{{ loop.index }}</td>
+    <td>{{ node.name }}</td>
+    <td>{{ node.evidence_group }}</td>
+    <td>{{ "%.0f%%"|format(node.belief * 100) if node.belief is not none else "—" }}</td>
+    <td>{{ "%.0f%%"|format(node.plausibility * 100) if node.plausibility is not none else "—" }}</td>
+    <td>{{ node.status }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No lineage data available for this session.</p>
+{% endif %}
+
+<!-- ===== SECTION 4: OSDU ACTIVITY LINEAGE ===== -->
+{% if osdu_lineage %}
+<h2 class="page-break">4. OSDU Activity Lineage</h2>
+
+<p style="font-size: 11px; color: #555; margin-bottom: 10px;">
+  Each interpretation is anchored in OSDU Activity records. The full lineage is
+  retrievable from AWS EDI using the session ID below; this section summarizes
+  the chain without duplicating the record payloads.
+</p>
+
+<table class="provenance" style="margin-bottom: 14px;">
+  <tr><td><strong>Session ID</strong></td><td style="font-family: monospace;">{{ osdu_lineage.session_id }}</td></tr>
+  <tr><td><strong>Kind</strong></td><td style="font-family: monospace;">{{ osdu_lineage.partition_kind }}</td></tr>
+  <tr><td><strong>Records synced</strong></td><td>{{ osdu_lineage.records_synced }} of {{ osdu_lineage.records_total }}</td></tr>
+  <tr><td><strong>Time span</strong></td><td>{{ osdu_lineage.time_span }}</td></tr>
+</table>
+
+{% if osdu_lineage.layered_list %}
+<h3 style="margin-top: 14px;">Lineage Tree</h3>
+<pre style="background: #f7f7f7; padding: 10px; font-size: 10px; line-height: 1.35; white-space: pre-wrap; border: 1px solid #ddd;">
+{%- for line in osdu_lineage.layered_list %}{{ line }}
+{% endfor -%}
+</pre>
+{% endif %}
+
+{% if osdu_lineage.turn_rows %}
+<h3 style="margin-top: 14px;">Per-Turn Summary</h3>
+<table>
+  <tr>
+    <th>Query</th>
+    <th>Trigger</th>
+    <th>Evidence</th>
+    <th>Belief</th>
+    <th>OSDU record</th>
+  </tr>
+  {% for row in osdu_lineage.turn_rows %}
+  <tr>
+    <td>{{ row.query_number }}</td>
+    <td>{{ row.trigger_query }}</td>
+    <td>{{ row.evidence_summary }}</td>
+    <td>{% if row.terminal_belief is not none %}{{ "%.0f%%"|format(row.terminal_belief * 100) }}{% else %}—{% endif %}</td>
+    <td style="font-family: monospace; font-size: 9px; word-break: break-all;">{{ row.osdu_record_id or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if osdu_lineage.key_evidence %}
+<h3 style="margin-top: 14px;">Key Evidence Nodes</h3>
+<table>
+  <tr>
+    <th>Template</th>
+    <th>Measured value</th>
+    <th>m(H)</th>
+    <th>OSDU record</th>
+  </tr>
+  {% for ev in osdu_lineage.key_evidence %}
+  <tr>
+    <td>{{ ev.template_id }}</td>
+    <td>{{ ev.measured_value }}</td>
+    <td>{{ "%.2f"|format(ev.belief_contribution) }}</td>
+    <td style="font-family: monospace; font-size: 9px; word-break: break-all;">{{ ev.osdu_record_id or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h3 style="margin-top: 14px;">Retrieve Full Lineage from AWS EDI</h3>
+<pre style="background: #f7f7f7; padding: 10px; font-size: 10px; white-space: pre-wrap; border: 1px solid #ddd;">
+{{ osdu_lineage.search_query }}
+{% if osdu_lineage.adme_base_url %}
+AWS EDI base URL: {{ osdu_lineage.adme_base_url }}
+{% endif -%}
+</pre>
+{% endif %}
+
+<!-- ===== SECTION 5: DATA PROVENANCE ===== -->
+<h2>{% if osdu_lineage %}5{% else %}4{% endif %}. Data Provenance</h2>
+
+<table class="provenance">
+  <tr><td><strong>Model</strong></td><td>{{ model_name or "Unknown" }}</td></tr>
+  <tr><td><strong>Input Tokens</strong></td><td>{{ "{:,}".format(total_token_input) }}</td></tr>
+  <tr><td><strong>Output Tokens</strong></td><td>{{ "{:,}".format(total_token_output) }}</td></tr>
+  <tr><td><strong>Session ID</strong></td><td>{{ conversation_id }}</td></tr>
+</table>
+
+<div style="margin-top: 30px; font-size: 9px; color: #aaa; text-align: center;">
+  Generated by GeoAgent &mdash; Verifiable Agentic AI for Subsurface<br>
+  Report contains only template-assembled, validated content. No LLM re-interpretation.
+</div>
+
+</body>
+</html>

@@ -32,15 +32,22 @@ Claude's natural behavior is to get data and immediately interpret it — it won
 > 2. You MUST name the exact tool (`extract_window`, `compute_snr`) — if you just say "compute amplitude statistics", Claude will call `extract_window` instead.
 > 3. Provide the `sd://` URL explicitly — Claude may not remember it from previous turns.
 >
-> **Turn 4** (well calibration):
-> *"Now get the well logs for 15/9-F-11 B — GR, RHOB, NPHI — and compare the log response through the Hugin interval with what the seismic shows."*
+> **Turn 4** (well calibration + well-seismic tie):
+> *"F-11 B doesn't have sonic logs. Get the DT and RHOB logs from the nearby sidetrack 15/9-F-11 T2 and perform a well-seismic tie through the Hugin interval."*
+>
+> **Why F-11 T2?** F-11 B has formation tops but no DT (sonic) logs. F-11 T2 is a sidetrack of the same platform well with DT, DTS, RHOB, and 107 checkshot points — everything needed for a legitimate well-seismic tie using its own velocity data.
+>
+> **Turn 5** (formation top confirmation — cross-validation):
+> *"Confirm the formation tops for 15/9-F-11 B against the GR, RHOB, and DT log curves from F-11 T2."*
+>
+> Calls `confirm_formation_tops` → multi-curve gradient analysis validates each OSDU formation top against actual log character changes. 3 of 3 curves confirming = strong evidence.
 
-**Expected VERITY progression:** Turn 1: ~20% → Turn 2: ~42% → Turn 3: ~60% → Turn 4: ~75%
+**Expected VERITY progression:** Turn 1: 0% → Turn 2: 0% → Turn 3: ~53% → Turn 4: ~66% → Turn 5: ~75%
 
 ### Scenario 2: Conflict Detection
 
 > **Turn 1** (build seismic evidence):
-> *"Extract a seismic trace at well 15/9-F-11 T2 from survey sd://opendes/converter/VolveCompressedWithCRS. Then call extract_window on the same survey with inline_range [10145, 10155], crossline_range [2270, 2280], sample_range [625, 675]. Also call compute_snr with signal_inline_range [10145, 10155], signal_crossline_range [2270, 2280], signal_sample_range [625, 675], and noise_sample_range [25, 75]."*
+> *"Extract a seismic trace at well 15/9-F-11 T2 from survey sd://opendes/converter/VolveCompressedWithCRS. Then call extract_window on the same survey with inline_range [10153, 10163], crossline_range [2265, 2275], sample_range [625, 675]. Also call compute_snr with signal_inline_range [10153, 10163], signal_crossline_range [2265, 2275], signal_sample_range [625, 675], and noise_sample_range [25, 75]."*
 >
 > **Turn 2** (trigger conflict with well-tie):
 > *"Now get the DT and RHOB logs for 15/9-F-11 T2 along with its checkshot data and perform a well-seismic tie."*
@@ -92,7 +99,7 @@ Claude's natural behavior is to get data and immediately interpret it — it won
 > *"Run a full seismic attribute analysis at the Hugin reservoir level near well 15/9-F-11 B. Compute amplitude stats, RMS amplitude, spectral decomposition, and instantaneous attributes."*
 >
 > **Turn 2** (add independent evidence):
-> *"Now get the DT and RHOB logs for well 15/9-F-11 T2 and perform a well-seismic tie at the same location."*
+> *"Now get the DT and RHOB logs for well 15/9-F-11 T2 and perform a well-seismic tie at the nearby well 15/9-F-11 T2."*
 >
 > **Turn 3** (ask about the discounting):
 > *"How does the confidence change between using only seismic attributes versus adding the well-tie? Why is the well-tie so impactful?"*
@@ -120,11 +127,11 @@ Claude's natural behavior is to get data and immediately interpret it — it won
 - Primary volume: `sd://opendes/converter/VolveCompressedWithCRS` — IL 9985–10369, XL 1932–2536, 0–4500ms, 4ms sample rate, CRS embedded (UTM31N ED50)
 - Near/Far offset volumes in `demo` subproject: `ST0202R08_PZ_PSDM_NEAR_OFFSET_PP_TIME` / `..._FAR_OFFSET_PP_TIME` — same geometry, different offset stacks
 
-**Wells with full data (logs + markers + checkshots + coordinates):**
-- **15/9-F-11 B** — 20 log curves (GR, RHOB, NPHI, PEF, CALI, RT, RD, RM — **no DT/sonic**), 33 formation tops (including Hugin VOLVE Top @ 3467.47m MD, Hugin VOLVE Base @ 3539m), checkshots (MD/TVD/TWT), coordinates (1.8859E, 58.4410N)
+**Demo primary wells (two-well approach):**
+- **15/9-F-11 B** — 20 log curves (GR, RHOB, NPHI, PEF, CALI, RT, RD, RM — **no DT/sonic**), 33 formation tops (including Hugin VOLVE Top @ 3467.47m MD, Hugin VOLVE Base @ 3539m), checkshots (MD/TVD/TWT), coordinates (1.8859E, 58.4410N). **Use for: discovery, formation tops, seismic context.**
+- **15/9-F-11 T2** — 22 curves (DT, DTS, RHOB, GR, NPHI), 107 checkshot points (MD/TWT, 2229–4530m), coordinates (1.8875E, 58.4417N) — **no formation tops**. **Use for: well-seismic tie (has its own DT + checkshots).**
 
 **Wells with sonic for well-tie:**
-- **15/9-F-11 T2** — 22 curves (DT, DTS, RHOB, GR, NPHI), 2 checkshot records (MD/TWT) — **no formation tops, no WGS84 coordinates**
 - **15/9-F-1 A** — 20 curves (DT, DTS, RHOB, GR, NPHI) — **no markers, no checkshots**
 - **15/9-F-1 B** — 23 curves (DT, DTS) — **no markers, no checkshots**
 
@@ -845,6 +852,51 @@ For maximum impact, run the scenarios in this order:
 | **Naive vs discounted comparison** — need a UI element or diagnostic that shows what belief WOULD be without discounting | Scenario 6 | 1 day | P1 (key demo visual) |
 | **DAG drill-through in LineagePanel** — panel exists but may not render full diagnostics, thresholds, and combination steps | Scenario 7 | 2-3 days | P1 |
 | **Pre-demo data verification** — run each tool call once to capture actual numerical values and adjust demo narrative | All | 1 day | P0 |
+
+---
+
+## Slide Demo: "Live on Volve — Well-to-Seismic Tie" (3 panels)
+
+Copy-paste queries that produce the three slide images end-to-end through the chat agent —
+**type queries, no tools by name**. Uses a sonic-bearing well (`15/9-F-11 T2`) on
+`sd://opendes/converter/VolveCompressedWithCRS`.
+
+> **Panel 1 — Well-to-Seismic Tie** (`compute_well_tie` → wiggle image):
+> *"Tie well 15/9-F-11 T2 to the VolveCompressedWithCRS seismic. Get its DT and RHOB logs and
+> checkshots, build the synthetic seismogram, and show me the well-seismic tie."*
+>
+> → Returns a synthetic-vs-seismic wiggle image annotated with correlation `r` and time shift Δt.
+>
+> **Panel 2 — Horizon Validation** (`track_horizon` → section image):
+> *"Now track the Hugin horizon from 15/9-F-11 B across the VolveCompressedWithCRS section and
+> validate it against the tie."*
+>
+> → Seeds from the real Hugin marker TWT, auto-tracks the reflector across the real section, and
+> returns a section image with the horizon overlaid plus residual (marker vs tracked reflector)
+> and coverage. Untracked traces are shown as gaps — never interpolated.
+>
+> **Seed from a marker-bearing well.** F-11 T2 (the tie well) is a sidetrack with logs/checkshots
+> but **no formation markers in OSDU**, so it cannot seed a horizon. Seed from **15/9-F-11 B**
+> (co-located platform well — same section) or **15/9-17**, both of which have the Hugin marker.
+> If you must stay on the tie well, instead pass the Hugin TWT explicitly (from the tie /
+> `formation_get_interval`): *"...track a horizon at <TWT> ms through inline <IL> of
+> VolveCompressedWithCRS..."*.
+>
+> **Panel 3 — Activity + CoP Records** (no query — UI capture):
+> Open the **OSDU Activity** tab → right-click the lineage graph → *"Export graph as PNG"*. Each
+> record shows belief %, the m(H)/m(¬H)/m(Θ) mass bar, and the **Validation & Code-of-Practice
+> Rules** (pass/fail + tier badge). The VERITY validation report in chat is the companion CoP view.
+
+**Notes:**
+- **Tie (Panel 1):** use `15/9-F-11 T2` (has DT + checkshots). `F-11 B` has no sonic — the tie
+  will not produce a valid synthetic.
+- **Horizon (Panel 2):** seed from `15/9-F-11 B` (has the Hugin marker + checkshots in OSDU).
+  `F-11 T2` has **no markers**, so `track_horizon` will (correctly) error on it. The two are the
+  same platform location, so the tracked section matches the tie. `formation_name` is matched
+  case-insensitively against the well's markers (e.g. `"Hugin"` matches `"Hugin Fm. VOLVE Top"`).
+- **On any tool error, the agent must report it verbatim and stop — never substitute estimated
+  depths/intervals (RULE #1).** The tool now returns a `remedy` field to guide the next step.
+- Specs: `docs/PHASE_WELLTIE_IMAGE_SDD.md`, `docs/PHASE_HORIZON_AUTOTRACK_SDD.md`.
 
 ---
 

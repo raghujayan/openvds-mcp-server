@@ -87,6 +87,11 @@ class ConversationStore(ABC):
         ...
 
     @abstractmethod
+    def delete_all_conversations(self) -> int:
+        """Delete all conversations and their messages. Returns count deleted."""
+        ...
+
+    @abstractmethod
     def save_message(self, msg: MessageRecord) -> None:
         ...
 
@@ -246,6 +251,14 @@ class SQLiteConversationStore(ConversationStore):
         self._conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
         self._conn.commit()
         return True
+
+    def delete_all_conversations(self) -> int:
+        count = self._conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+        if count > 0:
+            # CASCADE deletes all messages due to FK constraint
+            self._conn.execute("DELETE FROM conversations")
+            self._conn.commit()
+        return count
 
     # -- Messages ------------------------------------------------------------
 

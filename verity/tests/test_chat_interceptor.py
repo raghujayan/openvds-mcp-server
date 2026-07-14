@@ -94,14 +94,15 @@ class TestToolCallCreatesActivityInstance:
 class TestMassComputationFromResult:
     """on_tool_call() computes mass function from real tool result data."""
 
-    def test_seismic_extraction_mass_computed(self):
+    def test_seismic_extraction_discovery_is_passthrough(self):
+        """Image display tools (discovery intent) produce zero belief."""
         ci = ChatInterceptor()
         result = {"statistics": {"dynamic_range_db": 38, "null_trace_ratio": 0.0}}
         ai = ci.on_tool_call("get_inline", {}, result, "sess-1")
-        # dynamic_range_db=38 → signal_quality=0.7, data_quality=1.0
-        # m(H) = 1.0 * 0.7 * 0.7 = 0.49
-        assert abs(ai.mass.m_h - 0.49) < 0.01
-        assert ai.mass.m_not_h < 0.01
+        # Discovery tools → passthrough mass (viewing is not evidence)
+        assert ai.mass.m_h == 0.0
+        assert ai.mass.m_not_h == 0.0
+        assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
     def test_amplitude_analysis_mass_computed(self):
         ci = ChatInterceptor()
@@ -133,12 +134,13 @@ class TestMassComputationFromResult:
         assert ai.mass.m_not_h == 0.0
         assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
-    def test_well_log_mass_computed(self):
+    def test_well_log_discovery_is_passthrough(self):
+        """Well log retrieval is discovery — passthrough mass."""
         ci = ChatInterceptor()
         result = {"null_ratio": 0.01, "value_range": 150.0, "sampling_interval": 0.5}
         ai = ci.on_tool_call("get_well_log", {}, result, "sess-1")
-        # Good quality log → high belief
-        assert ai.mass.m_h > 0.3
+        assert ai.mass.m_h == 0.0
+        assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
     def test_well_tie_mass_computed(self):
         ci = ChatInterceptor()
@@ -147,8 +149,26 @@ class TestMassComputationFromResult:
         # Strong correlation: 0.9 * 1.0 * 0.7 cap = 0.63
         assert abs(ai.mass.m_h - 0.63) < 0.01
 
-    def test_seismic_cop_validation_metadata_extraction(self):
-        """Stats can be extracted from _seismic_cop_validation sub-dict."""
+    def test_track_horizon_tool_maps_to_horizon_validation(self):
+        ci = ChatInterceptor()
+        result = {"residual_ms": 2.0, "coverage": 0.95, "polarity": "peak"}
+        ai = ci.on_tool_call("track_horizon", {}, result, "sess-1")
+        assert ai.template_id == "horizon_validation"
+        # Correlated with the well tie (same well + section) for source-independence.
+        assert ai.evidence_group == "well_tie"
+
+    def test_track_horizon_mass_computed(self):
+        ci = ChatInterceptor()
+        # Tight residual + high coverage → strong belief (0.9 * 1.0 * 0.70 cap = 0.63).
+        result = {"residual_ms": 2.0, "coverage": 0.95}
+        ai = ci.on_tool_call("track_horizon", {}, result, "sess-1")
+        assert abs(ai.mass.m_h - 0.63) < 0.01
+        # Horizon far from the tie → disbelief.
+        far = ci.on_tool_call("track_horizon", {}, {"residual_ms": 40.0, "coverage": 0.95}, "sess-1")
+        assert far.mass.m_not_h > 0.3 and far.mass.m_h < 0.2
+
+    def test_seismic_cop_validation_metadata_discovery_passthrough(self):
+        """Discovery tools produce passthrough even with rich stats."""
         ci = ChatInterceptor()
         result = {
             "_seismic_cop_validation": {
@@ -157,15 +177,20 @@ class TestMassComputationFromResult:
             }
         }
         ai = ci.on_tool_call("get_inline", {}, result, "sess-1")
-        # dynamic_range_db=42 → signal_quality=0.9
-        assert ai.mass.m_h > 0.5
+        # Discovery intent overrides mass computation
+        assert ai.mass.m_h == 0.0
+        assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
 
 class TestTimesliceExtractionMass:
-    """Timeslice extractions must produce non-passthrough mass when tools provide stats."""
+    """Timeslice image extraction is discovery — produces passthrough mass.
 
-    def test_timeslice_with_tool_provided_stats_computes_mass(self):
-        """MCP tools now provide dynamic_range_db and null_trace_ratio directly."""
+    Image display tools do not generate evidence. Only analysis tools
+    (compute_snr, extract_window, etc.) produce belief.
+    """
+
+    def test_timeslice_discovery_is_passthrough(self):
+        """Image extraction is discovery — passthrough even with rich stats."""
         ci = ChatInterceptor()
         result = {
             "statistics": {
@@ -180,8 +205,8 @@ class TestTimesliceExtractionMass:
         }
         ai = ci.on_tool_call("extract_timeslice_image", {}, result, "sess-1")
         assert ai.template_id == "seismic_extraction"
-        assert ai.mass.m_h > 0.0, "Should have non-zero belief from tool-provided stats"
-        assert ai.mass.m_theta < 1.0, "Should not be vacuous/passthrough"
+        assert ai.mass.m_h == 0.0, "Discovery tools produce zero belief"
+        assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
     def test_timeslice_without_dr_is_passthrough(self):
         """If tool doesn't provide dynamic_range_db, interceptor does NOT estimate it."""
@@ -191,42 +216,26 @@ class TestTimesliceExtractionMass:
                 "amplitude_range": [-2000.0, 8000.0],
                 "mean_amplitude": 100.0,
                 "std_amplitude": 500.0,
-                # No dynamic_range_db — interceptor should not guess it
             }
         }
         ai = ci.on_tool_call("extract_timeslice_image", {}, result, "sess-1")
         assert ai.template_id == "seismic_extraction"
-        # Without dynamic_range_db from the tool, mass function can't run
-        assert ai.mass.m_h == 0.0, "Should be passthrough without tool-provided DR"
+        assert ai.mass.m_h == 0.0
         assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
-    def test_high_dr_gives_high_belief(self):
-        """Tool-provided dynamic_range_db >= 40 should yield excellent signal quality."""
+    def test_high_dr_still_passthrough_for_discovery(self):
+        """Even excellent dynamic range doesn't produce belief for display tools."""
         ci = ChatInterceptor()
-        result = {
-            "statistics": {
-                "dynamic_range_db": 45.0,
-                "null_trace_ratio": 0.0,
-            }
-        }
+        result = {"statistics": {"dynamic_range_db": 45.0, "null_trace_ratio": 0.0}}
         ai = ci.on_tool_call("extract_timeslice_image", {}, result, "sess-1")
-        # 45 dB >= 40 (excellent) → signal_quality=0.9, data_quality=1.0
-        # m(H) = 0.9 * 1.0 * 0.7 = 0.63
-        assert ai.mass.m_h > 0.5
+        assert ai.mass.m_h == 0.0, "Discovery overrides mass computation"
 
-    def test_low_dr_gives_low_belief(self):
-        """Tool-provided dynamic_range_db below fair threshold → low belief."""
+    def test_low_dr_passthrough_for_discovery(self):
+        """Low dynamic range display tool is still passthrough."""
         ci = ChatInterceptor()
-        result = {
-            "statistics": {
-                "dynamic_range_db": 6.35,
-                "null_trace_ratio": 0.0,
-            }
-        }
+        result = {"statistics": {"dynamic_range_db": 6.35, "null_trace_ratio": 0.0}}
         ai = ci.on_tool_call("extract_timeslice_image", {}, result, "sess-1")
-        # 6.35 dB < 15 (fair) → very low signal_quality
-        assert ai.mass.m_h > 0.0, "Should still compute, not passthrough"
-        assert ai.mass.m_h < 0.25, "Low DR should yield low belief"
+        assert ai.mass.m_h == 0.0
 
 
 class TestExtractTraceAtWellMass:
@@ -240,9 +249,8 @@ class TestExtractTraceAtWellMass:
     includes them under 'statistics' in the response metadata.
     """
 
-    def test_trace_with_statistics_fires_mass(self):
-        """When extract_trace_at_well returns statistics with quality metrics,
-        seismic_extraction_mass should fire."""
+    def test_trace_discovery_is_passthrough(self):
+        """extract_trace_at_well is discovery — passthrough even with stats."""
         ci = ChatInterceptor()
         result = {
             "survey_id": "sd://test/survey",
@@ -259,10 +267,8 @@ class TestExtractTraceAtWellMass:
         }
         ai = ci.on_tool_call("extract_trace_at_well", {"survey_id": "sd://test/survey"}, result, "sess-1")
         assert ai.template_id == "seismic_extraction"
-        assert ai.mass.m_h > 0.0, (
-            "extract_trace_at_well with statistics should produce non-passthrough mass"
-        )
-        assert ai.mass.m_theta < 1.0
+        assert ai.mass.m_h == 0.0, "Discovery tools produce zero belief"
+        assert abs(ai.mass.m_theta - 1.0) < 1e-9
 
     def test_trace_without_statistics_is_passthrough(self):
         """Without statistics, extract_trace_at_well should still be passthrough."""
@@ -277,8 +283,8 @@ class TestExtractTraceAtWellMass:
         assert ai.template_id == "seismic_extraction"
         assert ai.mass.m_h == 0.0, "Without statistics, should be passthrough"
 
-    def test_trace_statistics_tracked_as_evidence(self):
-        """extract_trace_at_well with real mass should be tracked as evidence node."""
+    def test_trace_discovery_not_tracked_as_evidence(self):
+        """Discovery tools not counted as evidence."""
         ci = ChatInterceptor()
         result = {
             "statistics": {
@@ -288,9 +294,7 @@ class TestExtractTraceAtWellMass:
         }
         ai = ci.on_tool_call("extract_trace_at_well", {"survey_id": "s1"}, result, "sess-1")
         evidence_ids = ci.get_evidence_node_ids("sess-1")
-        assert ai.id in evidence_ids, (
-            "extract_trace_at_well with real mass should be tracked as evidence"
-        )
+        assert ai.id not in evidence_ids
 
 
 class TestDAGBuilding:
@@ -419,14 +423,15 @@ class TestSessionContext:
 class TestFormationTopFromWellInfo:
     """RC5: osdu_get_well_info with formation tops should create a formation_pick node.
 
-    osdu_get_well_info returns formation tops but maps to metadata_query
-    (passthrough). When tops are present, the interceptor should create
-    an additional formation_pick node so formation_top_mass fires.
+    osdu_get_well_info returns formation tops but maps to metadata_query.
+    When tops are present, the interceptor creates an additional
+    formation_pick node as discovery (passthrough mass, no belief).
+    Actual belief is produced only by confirm_formation_tops (analysis tool).
     """
 
     def test_well_info_with_tops_creates_formation_node(self):
         """osdu_get_well_info returning formation_tops should create 2 nodes:
-        metadata + formation_pick."""
+        metadata + formation_pick (passthrough)."""
         ci = ChatInterceptor()
         result = {
             "well": {"id": "well-1", "name": "15/9-F-11 B"},
@@ -443,13 +448,13 @@ class TestFormationTopFromWellInfo:
             f"Expected 2 nodes (metadata + formation_pick), got {dag.node_count}"
         )
 
-        # Find the formation_pick node
+        # Find the formation_pick node — should be passthrough (discovery)
         formation_nodes = [n for n in dag.topological_sort()
                           if n.template_id == "formation_pick"]
         assert len(formation_nodes) == 1
         assert formation_nodes[0].evidence_group == "well_data"
-        assert formation_nodes[0].mass.m_h > 0.0, (
-            "Formation pick node should have non-zero belief"
+        assert formation_nodes[0].mass.m_h == 0.0, (
+            "Formation pick from discovery should be passthrough (0% belief)"
         )
 
     def test_well_info_without_tops_no_extra_node(self):
@@ -463,8 +468,8 @@ class TestFormationTopFromWellInfo:
         dag = ci.get_dag("sess-1")
         assert dag.node_count == 1  # just metadata
 
-    def test_formation_node_is_evidence(self):
-        """Formation pick node should be tracked as evidence."""
+    def test_formation_node_is_tracked(self):
+        """Formation pick node should be tracked in the DAG."""
         ci = ChatInterceptor()
         result = {
             "well": {"id": "well-1"},
@@ -473,8 +478,10 @@ class TestFormationTopFromWellInfo:
             ],
         }
         ci.on_tool_call("osdu_get_well_info", {}, result, "sess-1")
-        evidence_ids = ci.get_evidence_node_ids("sess-1")
-        assert len(evidence_ids) == 1, "Formation pick should be tracked as evidence"
+        dag = ci.get_dag("sess-1")
+        formation_nodes = [n for n in dag.topological_sort()
+                          if n.template_id == "formation_pick"]
+        assert len(formation_nodes) == 1, "Formation pick node should be in the DAG"
 
 
 class TestWellLogQualityMetrics:
@@ -485,8 +492,8 @@ class TestWellLogQualityMetrics:
     and included in the response for log_curve_quality_mass to fire.
     """
 
-    def test_well_logs_with_quality_metrics_fires_mass(self):
-        """When osdu_get_well_logs returns quality metrics, log_curve_quality_mass fires."""
+    def test_well_logs_discovery_is_passthrough(self):
+        """osdu_get_well_logs is discovery — passthrough even with quality metrics."""
         ci = ChatInterceptor()
         result = {
             "well_name": "15/9-F-11 B",
@@ -498,9 +505,7 @@ class TestWellLogQualityMetrics:
         ai = ci.on_tool_call("osdu_get_well_logs", {}, result, "sess-1")
         assert ai.template_id == "log_extraction"
         assert ai.evidence_group == "well_data"
-        assert ai.mass.m_h > 0.0, (
-            "osdu_get_well_logs with quality metrics should produce non-passthrough mass"
-        )
+        assert ai.mass.m_h == 0.0, "Discovery tools produce zero belief"
 
     def test_well_logs_without_quality_metrics_is_passthrough(self):
         """Without quality metrics, well log call should be passthrough."""
@@ -513,8 +518,8 @@ class TestWellLogQualityMetrics:
         ai = ci.on_tool_call("osdu_get_well_logs", {}, result, "sess-1")
         assert ai.mass.m_h == 0.0, "Without quality metrics should be passthrough"
 
-    def test_well_logs_tracked_as_evidence(self):
-        """Well logs with real mass should be tracked as evidence."""
+    def test_well_logs_discovery_not_tracked_as_evidence(self):
+        """Discovery tools produce passthrough mass — not counted as evidence."""
         ci = ChatInterceptor()
         result = {
             "null_ratio": 0.01,
@@ -523,7 +528,8 @@ class TestWellLogQualityMetrics:
         }
         ai = ci.on_tool_call("osdu_get_well_logs", {}, result, "sess-1")
         evidence_ids = ci.get_evidence_node_ids("sess-1")
-        assert ai.id in evidence_ids
+        # Discovery nodes are in the DAG but have zero mass → not evidence
+        assert ai.id not in evidence_ids
 
 
 class TestExtractWindowMassFunction:

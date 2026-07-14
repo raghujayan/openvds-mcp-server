@@ -30,6 +30,7 @@ from .api import traces
 from .api import wells
 from .api import mcp_proxy
 from .api import conversations
+from .api import report_export_api
 from .settings_store import get_settings_store
 
 # Configure logging
@@ -130,6 +131,7 @@ app.include_router(traces.router)
 app.include_router(wells.router)
 app.include_router(mcp_proxy.router)
 app.include_router(conversations.router)
+app.include_router(report_export_api.router)
 
 
 # ============================================================================

@@ -381,12 +381,13 @@ class TestOverallTierLogic:
 class TestRuleEngineAPI:
     """Rule engine public API."""
 
-    def test_all_nine_rules_evaluated(self):
+    def test_all_default_enabled_rules_evaluated(self):
         from verity.core.rule_engine import RuleEngine
 
         engine = RuleEngine()
         result = engine.evaluate(text="Test text.", context={"tool_calls_made": []})
-        assert len(result.rules_evaluated) == 9
+        # 9 MVP + VR-W21 (well-tie substitution) all default_enabled
+        assert len(result.rules_evaluated) == 10
 
     def test_get_rules_by_category(self):
         from verity.core.rule_engine import RuleEngine
@@ -401,9 +402,11 @@ class TestRuleEngineAPI:
 
         engine = RuleEngine()
         criticals = engine.get_rules_by_tier("CRITICAL")
-        assert len(criticals) == 4
+        # 4 MVP critical + 6 expanded-library critical (default OFF)
+        assert len(criticals) == 10
         warnings = engine.get_rules_by_tier("WARNING")
-        assert len(warnings) == 5
+        # 5 MVP warning + 15 expanded-library warning + 1 well-tie substitution
+        assert len(warnings) == 21
 
     def test_default_context_keys(self):
         """Missing context keys should use safe defaults, not crash."""

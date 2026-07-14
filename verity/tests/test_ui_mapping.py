@@ -115,8 +115,8 @@ class TestRecommendations:
         assert any("attribute" in a.lower() or "coherence" in a.lower() or "snr" in a.lower()
                     for a in actions)
 
-    def test_recommendations_all_groups_present(self):
-        """Full DAG → empty or minimal recommendations."""
+    def test_recommendations_all_groups_present_no_belief(self):
+        """Full DAG without belief → no missing-group recommendations."""
         present_groups = {"seismic_view", "seismic_attribute", "well_data", "well_tie"}
         recs = compute_recommendations(present_groups)
         assert len(recs) == 0
@@ -151,6 +151,56 @@ class TestRecommendations:
         present_groups = set()
         recs = compute_recommendations(present_groups)  # no present_templates
         assert len(recs) == 4  # all 4 actionable groups
+
+    def test_strengthening_recs_fire_when_belief_moderate(self):
+        """All groups present + moderate belief → strengthening recommendations."""
+        present_groups = {"seismic_view", "seismic_attribute", "well_data", "well_tie"}
+        present_templates = {
+            "metadata_query", "seismic_extraction", "amplitude_analysis",
+            "snr_computation", "formation_pick", "well_seismic_tie",
+            "interpretation", "validation", "confidence_score",
+        }
+        recs = compute_recommendations(present_groups, present_templates, current_belief=0.53)
+        assert len(recs) > 0, "Should suggest improvements when belief is moderate"
+        actions = [r["action"] for r in recs]
+        # Should suggest AVO, tie improvement, additional attributes, multi-well
+        assert any("avo" in a.lower() or "offset" in a.lower() for a in actions)
+
+    def test_strengthening_recs_not_fired_when_belief_high(self):
+        """All groups present + high belief → no recommendations."""
+        present_groups = {"seismic_view", "seismic_attribute", "well_data", "well_tie"}
+        present_templates = {
+            "metadata_query", "seismic_extraction", "amplitude_analysis",
+            "snr_computation", "formation_pick", "well_seismic_tie",
+            "interpretation", "validation", "confidence_score",
+        }
+        recs = compute_recommendations(present_groups, present_templates, current_belief=0.85)
+        assert len(recs) == 0, "No recommendations needed at high belief"
+
+    def test_strengthening_excludes_already_done(self):
+        """Don't recommend additional attributes if spectral decomp already done."""
+        present_groups = {"seismic_view", "seismic_attribute", "well_data", "well_tie"}
+        present_templates = {
+            "metadata_query", "seismic_extraction", "amplitude_analysis",
+            "snr_computation", "spectral_decomposition", "formation_pick",
+            "well_seismic_tie", "interpretation", "validation",
+        }
+        recs = compute_recommendations(present_groups, present_templates, current_belief=0.53)
+        actions = [r["action"] for r in recs]
+        assert not any("additional attribute" in a.lower() or "spectral" in a.lower()
+                        for a in actions), "Should not recommend attributes already computed"
+
+    def test_strengthening_log_curves_when_only_tops(self):
+        """Formation tops present but no log curves → recommend loading curves."""
+        present_groups = {"seismic_view", "seismic_attribute", "well_data"}
+        present_templates = {
+            "metadata_query", "seismic_extraction", "amplitude_analysis",
+            "snr_computation", "formation_pick",
+            "interpretation", "validation",
+        }
+        recs = compute_recommendations(present_groups, present_templates, current_belief=0.55)
+        actions = [r["action"] for r in recs]
+        assert any("log" in a.lower() and "curve" in a.lower() for a in actions)
 
 
 class TestValidationDisplay:

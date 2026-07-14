@@ -145,7 +145,19 @@ class OSDUActivitySync(SyncAdapter):
             _Param(Title="TemplateID", StringParameter=activity.template_id),
             _Param(Title="EvidenceGroup", StringParameter=activity.evidence_group),
             _Param(Title="Actor", StringParameter=actor),
+            # VERITY search tags — duplicated from ExtensionProperties so OSDU
+            # Search indexes them without requiring extension schema registration.
+            _Param(Title="VERITY_SessionID", StringParameter=activity.session_id),
+            _Param(Title="VERITY_ValidationTier", StringParameter=activity.validation.overall_tier),
+            _Param(Title="VERITY_Status", StringParameter=activity.status),
+            _Param(Title="VERITY_Belief", StringParameter=f"{activity.belief:.4f}"),
+            _Param(Title="VERITY_ConflictK", StringParameter=f"{activity.conflict_k:.4f}"),
         ]
+        if activity.validation.remediation_attempted:
+            parameters.append(_Param(
+                Title="VERITY_Remediation",
+                StringParameter="succeeded" if activity.validation.remediation_succeeded else "failed",
+            ))
         if trigger_query:
             parameters.append(_Param(Title="TriggerQuery", StringParameter=str(trigger_query)[:500]))
         for i, ref in enumerate(activity.input_refs):

@@ -44,9 +44,11 @@ class FormationMarker:
     md: float = 0.0         # Measured depth (m)
     tvd: float = 0.0        # True vertical depth (m)
     tvdss: float = 0.0      # TVD sub-sea (m, negative below sea level)
-    twt: Optional[float] = None  # Two-way time (ms)
+    twt: Optional[float] = None  # Two-way time (ms) — UNVERIFIED source column
     easting: float = 0.0
     northing: float = 0.0
+    flags: List[str] = field(default_factory=list)  # raw pick-quality tokens (NR/FP/NL/FO)
+    source_line: Optional[int] = None  # 1-based line number in the source marker file
 
 
 @dataclass
@@ -60,6 +62,7 @@ class CheckshotEntry:
     twt: Optional[float] = None
     easting: float = 0.0
     northing: float = 0.0
+    flags: List[str] = field(default_factory=list)  # raw pick-quality tokens (NR/FP/NL/FO)
 
 
 @dataclass
@@ -171,75 +174,127 @@ def parse_well_headers(file_path: Path) -> List[WellHeader]:
 # Formation Marker / Checkshot Parser
 # =============================================================================
 
-def _parse_marker_line(line: str) -> Optional[Dict[str, Any]]:
-    """Parse a single marker/checkshot line.
+_FLOAT_RE = re.compile(r"^-?\d+\.?\d*$")
+_INT_RE = re.compile(r"^\d+$")
+_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+# A well identifier always contains the block/field slash, e.g. "15/9-17", "15/9-F-11".
+_WELL_HEAD_RE = re.compile(r"^\d+/\d+-")
+# UTM coordinates are the only fields above this magnitude; depths/times never are.
+_COORD_MIN = 100000.0
 
-    Format is fixed-width:
-      Cols 2-4: Country (NO)
-      Cols 5-26: Well name
-      Cols 27-67: Formation name
-      Cols 68+: occurrence, [flags], MD, TVD, TVDSS, [TWT], Easting, Northing, Status
 
-    Numeric fields parsed by extracting all floats from the tail.
+def _is_float_token(tok: str) -> bool:
+    return bool(_FLOAT_RE.match(tok))
+
+
+def _data_tokens(line: str) -> Optional[List[str]]:
+    """Tokenize a marker/checkshot line if it looks like a data row.
+
+    Returns the whitespace-split tokens, or None for blank/non-data lines.
+    A data row is `<country> <well...> <formation...> <occ> [flags] <MD> <TVD> <TVDSS>
+    [<4th>] <Easting> <Northing> <STAT>`. Country is a 2-letter code; the well
+    identifier contains a `<block>/<block>-` head.
     """
-    if len(line.strip()) < 70:
+    tokens = line.split()
+    if len(tokens) < 6:
+        return None
+    if not _COUNTRY_RE.match(tokens[0]):
+        return None
+    if not _WELL_HEAD_RE.match(tokens[1]):
+        return None
+    return tokens
+
+
+def _determine_well_name(rows: List[List[str]]) -> str:
+    """Derive the (constant) well name shared by every row in a file.
+
+    The well name repeats identically on every line while formations differ, so it is
+    the longest common leading token sequence after the 2-letter country code. This is
+    robust to variable column alignment (the bug the old fixed-width parser had) and to
+    multi-token names like "15/9-F-11 B" or "15/9-C-2 AH".
+    """
+    # Token lists after the country code.
+    tails = [r[1:] for r in rows if len(r) > 1]
+    if not tails:
+        return ""
+
+    # Longest common prefix across all rows.
+    common: List[str] = []
+    for i in range(min(len(t) for t in tails)):
+        tok = tails[0][i]
+        if all(t[i] == tok for t in tails):
+            common.append(tok)
+        else:
+            break
+
+    if common:
+        return " ".join(common)
+
+    # Degenerate fallback (single row / no divergence): well head plus short
+    # all-uppercase/digit suffix tokens (e.g. "B", "AH", "T2").
+    name = [tails[0][0]]
+    for tok in tails[0][1:]:
+        if re.fullmatch(r"[A-Z0-9]{1,3}", tok):
+            name.append(tok)
+        else:
+            break
+    return " ".join(name)
+
+
+def _parse_marker_line(tokens: List[str], well_name: str) -> Optional[Dict[str, Any]]:
+    """Parse a single tokenized marker/checkshot row.
+
+    Robust field parsing (no fixed columns):
+      - Strip the leading country code and the known well-name tokens.
+      - The occurrence is the first bare integer token; everything before it is the
+        formation name (which may contain spaces, e.g. "Hugin Fm. VOLVE Top").
+      - Pick-quality flags are the non-numeric tokens between occurrence and the depths
+        (NR/FP/NL/FO); preserved verbatim.
+      - The two trailing numbers above 100000 are Easting then Northing (UTM); the
+        numbers before them are MD, TVD, TVDSS, and an optional 4th (unverified TWT).
+    """
+    well_tok_count = len(well_name.split()) if well_name else 0
+    rest = tokens[1 + well_tok_count:]
+    if not rest:
         return None
 
-    # Extract text fields from fixed positions
-    well_name = line[3:27].strip()
-    # Clean "O " prefix from well name if present (country code "NO" bleeds)
-    if well_name.startswith("O "):
-        well_name = well_name[2:]
-
-    formation = line[27:68].strip()
+    # Occurrence = first bare-integer token. Formation = tokens before it.
+    occ_idx = next((i for i, t in enumerate(rest) if _INT_RE.match(t)), None)
+    if occ_idx is None or occ_idx == 0:
+        return None
+    formation = " ".join(rest[:occ_idx])
     if not formation:
         return None
+    occurrence = int(rest[occ_idx])
 
-    # Extract all numbers from position 68 onward
-    tail = line[68:]
-    all_nums = re.findall(r"-?\d+\.?\d*", tail)
+    tail = rest[occ_idx + 1:]
+    # Leading non-numeric tokens after occurrence are flags.
+    flags: List[str] = []
+    j = 0
+    while j < len(tail) and not _is_float_token(tail[j]):
+        flags.append(tail[j])
+        j += 1
 
-    if len(all_nums) < 3:
-        return None
-
-    # The last element is status text (STAT), skip if not numeric
-    nums = []
-    for n in all_nums:
-        try:
-            nums.append(float(n))
-        except ValueError:
-            pass
-
+    nums = [float(t) for t in tail[j:] if _is_float_token(t)]
     if len(nums) < 3:
         return None
 
-    # Easting/Northing are the last two large numbers (>10000)
-    # Working backwards: Northing, Easting, then the depth fields
+    # Easting/Northing = last two UTM-magnitude numbers; depths come before them.
+    large_idx = [i for i, n in enumerate(nums) if abs(n) > _COORD_MIN]
     easting = 0.0
     northing = 0.0
-    depth_nums = nums[:]
+    depth_nums = nums
+    if len(large_idx) >= 2:
+        easting = nums[large_idx[-2]]
+        northing = nums[large_idx[-1]]
+        depth_nums = nums[:large_idx[-2]]
 
-    # Find easting/northing — they're >100000 (UTM coords)
-    large_nums = [(i, n) for i, n in enumerate(nums) if abs(n) > 100000]
-    if len(large_nums) >= 2:
-        # Last two large numbers are easting, northing
-        east_idx = large_nums[-2][0]
-        north_idx = large_nums[-1][0]
-        easting = large_nums[-2][1]
-        northing = large_nums[-1][1]
-        # Depth numbers are everything before easting
-        depth_nums = nums[:east_idx]
+    if len(depth_nums) < 3:
+        return None
 
-    # First number might be occurrence (integer 1-9)
-    occurrence = 1
-    if depth_nums and depth_nums[0] == int(depth_nums[0]) and 1 <= depth_nums[0] <= 20:
-        occurrence = int(depth_nums[0])
-        depth_nums = depth_nums[1:]
-
-    # Remaining depth_nums: MD, TVD, TVDSS, [TWT]
-    md = depth_nums[0] if len(depth_nums) > 0 else 0.0
-    tvd = depth_nums[1] if len(depth_nums) > 1 else 0.0
-    tvdss = depth_nums[2] if len(depth_nums) > 2 else 0.0
+    md = depth_nums[0]
+    tvd = depth_nums[1]
+    tvdss = depth_nums[2]
     twt = depth_nums[3] if len(depth_nums) > 3 else None
 
     return {
@@ -252,17 +307,26 @@ def _parse_marker_line(line: str) -> Optional[Dict[str, Any]]:
         "twt": twt,
         "easting": easting,
         "northing": northing,
+        "flags": flags,
     }
 
 
 def parse_formation_markers(file_path: Path) -> List[FormationMarker]:
     """Parse a formation marker file (*_Marker.txt)."""
-    markers = []
+    rows = []  # (1-based line number, tokens)
     with open(file_path, "r") as f:
-        for line in f:
-            parsed = _parse_marker_line(line)
-            if parsed:
-                markers.append(FormationMarker(**parsed))
+        for lineno, line in enumerate(f, start=1):
+            tokens = _data_tokens(line)
+            if tokens is not None:
+                rows.append((lineno, tokens))
+
+    well_name = _determine_well_name([t for _, t in rows])
+    markers = []
+    for lineno, tokens in rows:
+        parsed = _parse_marker_line(tokens, well_name)
+        if parsed:
+            parsed["source_line"] = lineno
+            markers.append(FormationMarker(**parsed))
 
     logger.info(f"Parsed {len(markers)} markers from {file_path.name}")
     return markers
@@ -270,13 +334,16 @@ def parse_formation_markers(file_path: Path) -> List[FormationMarker]:
 
 def parse_checkshots(file_path: Path) -> List[CheckshotEntry]:
     """Parse a checkshot file (*_Checkshot.txt). Same format as markers."""
-    entries = []
     with open(file_path, "r") as f:
-        for line in f:
-            parsed = _parse_marker_line(line)
-            if parsed:
-                parsed.pop("occurrence", None)  # CheckshotEntry doesn't have occurrence
-                entries.append(CheckshotEntry(**parsed))
+        rows = [t for t in (_data_tokens(line) for line in f) if t is not None]
+
+    well_name = _determine_well_name(rows)
+    entries = []
+    for tokens in rows:
+        parsed = _parse_marker_line(tokens, well_name)
+        if parsed:
+            parsed.pop("occurrence", None)  # CheckshotEntry doesn't have occurrence
+            entries.append(CheckshotEntry(**parsed))
 
     logger.info(f"Parsed {len(entries)} checkshot entries from {file_path.name}")
     return entries

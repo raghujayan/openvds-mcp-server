@@ -1,0 +1,157 @@
+{
+  "info": {
+    "name": "VERITY OSDU Discovery Demo",
+    "description": "Live OSDU-native discovery of VERITY Activity records. Uses core indexable fields (data.Source, data.Parameters.StringParameter, data.ParentActivityID) — no custom schema registration needed.\n\n## Setup\n1. Open the collection's Authorization tab and fill in your OAuth2 client credentials for the OSDU/ADME tenant (see variables below).\n2. Click 'Get New Access Token' once per session; Postman caches it.\n3. Set the `session_id` and `activity_id` variables from an in-app session you want to demo.\n\n## Demo Flow\n1. Run 'List all VERITY records' — shows every Activity GeoAgent has written.\n2. Run 'Records by session' — shows every record from the session you ran on stage.\n3. Run 'Children of a record (forward lineage)' — demonstrates ancestry traversal.\n4. Run 'Critical validation failures' — shows discovery by validation outcome.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "oauth2",
+    "oauth2": [
+      { "key": "grant_type", "value": "client_credentials", "type": "string" },
+      { "key": "accessTokenUrl", "value": "{{token_url}}", "type": "string" },
+      { "key": "clientId", "value": "{{client_id}}", "type": "string" },
+      { "key": "clientSecret", "value": "{{client_secret}}", "type": "string" },
+      { "key": "scope", "value": "{{scope}}", "type": "string" },
+      { "key": "addTokenTo", "value": "header", "type": "string" }
+    ]
+  },
+  "variable": [
+    {
+      "key": "osdu_base_url",
+      "value": "https://bluwareadme.energy.azure.com",
+      "description": "OSDU/ADME base URL"
+    },
+    {
+      "key": "data_partition",
+      "value": "opendes",
+      "description": "OSDU data partition ID"
+    },
+    {
+      "key": "token_url",
+      "value": "https://login.microsoftonline.com/242f3933-0d14-45d1-96f9-105765b32e6f/oauth2/v2.0/token",
+      "description": "Azure AD token endpoint for ADME"
+    },
+    {
+      "key": "client_id",
+      "value": "",
+      "description": "Azure AD client ID — fill in before demo"
+    },
+    {
+      "key": "client_secret",
+      "value": "",
+      "description": "Azure AD client secret — fill in before demo"
+    },
+    {
+      "key": "scope",
+      "value": "{{client_id}}/.default",
+      "description": "OAuth2 scope"
+    },
+    {
+      "key": "session_id",
+      "value": "paste-live-session-id-here",
+      "description": "VERITY session ID — copy from the app after running the demo interpretation"
+    },
+    {
+      "key": "activity_id",
+      "value": "paste-live-osdu-activity-id-here",
+      "description": "OSDU Activity record ID — copy from the OSDU tab in the app"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. List all VERITY records",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "data-partition-id", "value": "{{data_partition}}" }
+        ],
+        "url": {
+          "raw": "{{osdu_base_url}}/api/search/v2/query",
+          "host": ["{{osdu_base_url}}"],
+          "path": ["api", "search", "v2", "query"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"kind\": \"*:*:work-product-component--Activity:*\",\n  \"query\": \"data.Source:\\\"GeoAgent/VERITY\\\"\",\n  \"limit\": 50,\n  \"returnedFields\": [\"id\", \"data.Name\", \"data.Source\", \"data.ActivityTemplateID\", \"data.Parameters\", \"createTime\"]\n}"
+        },
+        "description": "Every Activity record GeoAgent has written to this OSDU instance."
+      }
+    },
+    {
+      "name": "2. Records by session (VERITY_SessionID tag)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "data-partition-id", "value": "{{data_partition}}" }
+        ],
+        "url": {
+          "raw": "{{osdu_base_url}}/api/search/v2/query",
+          "host": ["{{osdu_base_url}}"],
+          "path": ["api", "search", "v2", "query"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"kind\": \"*:*:work-product-component--Activity:*\",\n  \"query\": \"data.Parameters.StringParameter:\\\"{{session_id}}\\\"\",\n  \"limit\": 100,\n  \"sort\": { \"field\": [\"createTime\"], \"order\": [\"ASC\"] }\n}"
+        },
+        "description": "All records from one VERITY session, ordered by time. Shows: ingestion → extraction → analysis → validation → interpretation as separate Activity records in OSDU."
+      }
+    },
+    {
+      "name": "3. Children of a record (forward lineage)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "data-partition-id", "value": "{{data_partition}}" }
+        ],
+        "url": {
+          "raw": "{{osdu_base_url}}/api/search/v2/query",
+          "host": ["{{osdu_base_url}}"],
+          "path": ["api", "search", "v2", "query"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"kind\": \"*:*:work-product-component--Activity:*\",\n  \"query\": \"data.ParentActivityID:\\\"{{activity_id}}\\\"\",\n  \"limit\": 50\n}"
+        },
+        "description": "Immediate children of an Activity. OSDU's ParentActivityID is a core indexed field so this works without any schema work."
+      }
+    },
+    {
+      "name": "4. Critical validation failures",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "data-partition-id", "value": "{{data_partition}}" }
+        ],
+        "url": {
+          "raw": "{{osdu_base_url}}/api/search/v2/query",
+          "host": ["{{osdu_base_url}}"],
+          "path": ["api", "search", "v2", "query"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"kind\": \"*:*:work-product-component--Activity:*\",\n  \"query\": \"data.Parameters.StringParameter:\\\"CRITICAL\\\"\",\n  \"limit\": 20,\n  \"returnedFields\": [\"id\", \"data.Name\", \"data.Parameters\", \"createTime\"]\n}"
+        },
+        "description": "Every interpretation that hit a CRITICAL validation rule. Uses the VERITY_ValidationTier tag."
+      }
+    },
+    {
+      "name": "5. Fetch full record (with ExtensionProperties.VERITY)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "data-partition-id", "value": "{{data_partition}}" }
+        ],
+        "url": {
+          "raw": "{{osdu_base_url}}/api/storage/v2/records/{{activity_id}}",
+          "host": ["{{osdu_base_url}}"],
+          "path": ["api", "storage", "v2", "records", "{{activity_id}}"]
+        },
+        "description": "Fetch one record by ID. Note the ExtensionProperties.VERITY block — mass function, belief, plausibility, conflict_k. Indexed fields live in data.Parameters; the rich state lives in ExtensionProperties."
+      }
+    }
+  ]
+}

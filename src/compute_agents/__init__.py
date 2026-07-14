@@ -19,6 +19,7 @@ from .base import BaseComputeAgent
 from .coherence_agent import CoherenceComputeAgent
 from .formation_top_agent import FormationTopAgent
 from .global_sampler import GlobalSamplerAgent
+from .horizon_track_agent import HorizonTrackAgent
 from .instantaneous_agent import InstantaneousAgent
 from .lateral_continuity_agent import LateralContinuityAgent
 from .outlier_detector import OutlierDetectorAgent
@@ -33,6 +34,7 @@ __all__ = [
     'CoherenceComputeAgent',
     'FormationTopAgent',
     'GlobalSamplerAgent',
+    'HorizonTrackAgent',
     'InstantaneousAgent',
     'LateralContinuityAgent',
     'OutlierDetectorAgent',

@@ -7,13 +7,15 @@ Handles chat conversations with Claude, including:
 - Conversation management
 """
 
+import asyncio
 import json
+import re
 import uuid
 import logging
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
@@ -68,6 +70,11 @@ from .osdu_tools import (
     ListWellsRequest, GetWellInfoRequest, GetWellLogsRequest, FindWellsNearSurveyRequest,
 )
 
+from .formation_tools import (
+    get_formation_tool_definitions,
+    execute_formation_tool,
+)
+
 from ..data_source_mode import (
     get_data_source_mode, set_data_source_mode,
     is_tool_allowed, get_mode_system_prompt,
@@ -76,6 +83,82 @@ from ..data_source_mode import (
 from .conversations import _get_conversation_store
 
 logger = logging.getLogger("chat-api")
+
+
+# ---------------------------------------------------------------------------
+# VERITY enforcement — blocking + auto-remediation
+# ---------------------------------------------------------------------------
+
+def _apply_validation_enforcement(
+    response_text: str,
+    validation_result: dict,
+    user_query: str = "",
+) -> dict:
+    """Decide whether to deliver, block, or remediate a validated response.
+
+    Called after the validation pipeline returns a result. If the response
+    is approved, it passes through. If blocked (CRITICAL rule violation),
+    builds a blocked message and a remediation prompt for Claude retry.
+
+    Returns:
+        {
+            "blocked": bool,
+            "text": str,               # blocked message or original text
+            "remediation_prompt": str | None,  # constraint prompt for retry
+        }
+    """
+    if not validation_result.get("validated"):
+        return {"blocked": False, "text": response_text, "remediation_prompt": None}
+
+    if validation_result.get("approved", True):
+        return {"blocked": False, "text": response_text, "remediation_prompt": None}
+
+    # --- BLOCKED: CRITICAL rule violation ---
+    report = validation_result.get("report")
+    # report may be a VerityResult (wraps ValidationResult) or ValidationResult directly
+    validation_rules_result = None
+    if report is not None:
+        validation_rules_result = getattr(report, "validation_result", report)
+
+    failed_critical = []
+    if validation_rules_result is not None:
+        rules = getattr(validation_rules_result, "rules_evaluated", [])
+        failed_critical = [
+            r for r in rules
+            if not r.passed and r.enforcement_tier == "CRITICAL"
+        ]
+
+    # Build blocked message listing the violations
+    violation_lines = []
+    for r in failed_critical:
+        violation_lines.append(f"- **{r.rule_id}**: {r.message}")
+    violations_text = "\n".join(violation_lines) if violation_lines else "- CRITICAL validation rule failed"
+
+    blocked_text = (
+        "\u26a0\ufe0f **VERITY: Response blocked**\n\n"
+        "The following claims could not be verified by compute tools:\n"
+        f"{violations_text}\n\n"
+        "To proceed, I need to run quantitative analysis first. "
+        "Would you like me to extract amplitude statistics for this area?"
+    )
+
+    # Build remediation prompt using RemediationLoop
+    remediation_prompt = None
+    try:
+        from verity.integration.remediation import RemediationLoop
+        loop = RemediationLoop()
+        if validation_rules_result is not None:
+            actions = loop.analyze_violations(validation_rules_result)
+            if actions:
+                remediation_prompt = loop.build_constraint_prompt(actions, user_query)
+    except ImportError:
+        logger.warning("RemediationLoop not available — cannot build constraint prompt")
+
+    return {
+        "blocked": True,
+        "text": blocked_text,
+        "remediation_prompt": remediation_prompt,
+    }
 
 
 def _persist_user_message(conversation_id: str, messages: list) -> str:
@@ -158,15 +241,16 @@ def _persist_assistant_message(
         store = _get_conversation_store()
 
         # Serialize content blocks to JSON
+        # Persist text and image blocks. Skip tool_use/tool_result for readability.
+        _PERSIST_TYPES = {"text", "image"}
         serialized = []
         for block in content_blocks:
             if isinstance(block, dict):
-                # Only persist text blocks (skip tool_use/tool_result for readability)
-                if block.get("type") == "text":
+                if block.get("type") in _PERSIST_TYPES:
                     serialized.append(block)
             elif hasattr(block, "model_dump"):
                 d = block.model_dump()
-                if d.get("type") == "text":
+                if d.get("type") in _PERSIST_TYPES:
                     serialized.append(d)
 
         if not serialized:
@@ -291,6 +375,22 @@ async def set_mode(request: dict):
     return {"mode": mode, "message": f"Data source mode set to {mode}. Start a new conversation."}
 
 
+# The VERITY footer is appended to every persisted assistant message
+# (validation_wrapper → chat streaming path). If we send those messages back
+# to Claude verbatim on the next turn, Claude sees N prior responses ending
+# with "**VERITY Confidence: X% LEVEL** …" and imitates the pattern — emitting
+# its own hallucinated confidence line in addition to the real one the
+# pipeline appends. Strip these before handing the history to Claude. The
+# persisted copy (for report export / UI rendering) is untouched.
+_VERITY_FOOTER_RE = re.compile(
+    r"(?:\n\n)?\*\*VERITY Confidence:[^\n]*\n?",
+)
+
+
+def _strip_verity_footer(text: str) -> str:
+    return _VERITY_FOOTER_RE.sub("", text).rstrip()
+
+
 def convert_to_anthropic_messages(messages: List[ChatMessage]) -> List[Dict[str, Any]]:
     """
     Convert our ChatMessage format to Anthropic's message format
@@ -304,19 +404,26 @@ def convert_to_anthropic_messages(messages: List[ChatMessage]) -> List[Dict[str,
     anthropic_messages = []
 
     for msg in messages:
+        is_assistant = msg.role == "assistant"
+
         # Convert content to Anthropic format
         if isinstance(msg.content, str):
-            # Simple string content
-            content = msg.content
+            content = _strip_verity_footer(msg.content) if is_assistant else msg.content
         elif isinstance(msg.content, list):
-            # List of content blocks
             content = []
             for block in msg.content:
                 if isinstance(block, dict):
-                    content.append(block)
+                    block_copy = block
                 else:
-                    # Pydantic model - convert to dict
-                    content.append(block.model_dump(exclude_none=True))
+                    block_copy = block.model_dump(exclude_none=True)
+                if (
+                    is_assistant
+                    and isinstance(block_copy, dict)
+                    and block_copy.get("type") == "text"
+                    and isinstance(block_copy.get("text"), str)
+                ):
+                    block_copy = {**block_copy, "text": _strip_verity_footer(block_copy["text"])}
+                content.append(block_copy)
         else:
             content = str(msg.content)
 
@@ -362,6 +469,10 @@ async def get_mcp_tools() -> List[Dict[str, Any]]:
     # Add OSDU tools
     osdu_tools = get_osdu_tool_definitions()
     anthropic_tools.extend(osdu_tools)
+
+    # Add formation interval tools (source-grounded, from raw marker/checkshot files)
+    formation_tools = get_formation_tool_definitions()
+    anthropic_tools.extend(formation_tools)
 
     return anthropic_tools
 
@@ -493,7 +604,7 @@ async def execute_osdu_tool(tool_name: str, tool_input: Dict[str, Any]) -> Dict[
 
 
 @router.post("/message")
-async def chat_message(request: ChatRequest):
+async def chat_message(request: ChatRequest, http_request: Request):
     """
     Send a chat message and get Claude's response
 
@@ -640,7 +751,22 @@ DATAHUB WORKFLOW:
 5. Use datahub_get_credentials when direct cloud access is needed
 6. Use datahub_upload_vds to upload local VDS to cloud storage
 
-Always provide context about what you're doing and explain the seismic data you show.
+=== DISPLAY vs INTERPRETATION — CRITICAL ===
+
+When the user asks to SEE data (show, display, extract, list, browse), respond with ONLY:
+- The requested image or data
+- Factual metadata from the tool result (survey name, inline/crossline number, sample range, CRS)
+- Brief description of what is shown ("This is inline 342 from the Volve survey")
+
+Do NOT add:
+- Formation names, fault interpretations, or geological feature identification
+- Quality assessments ("good data", "high signal-to-noise", "clear reflectors")
+- Amplitude characterizations ("bright spot", "dim zone", "anomalous")
+- Any claim that requires a compute tool you did not call
+
+If the user asks you to INTERPRET or ANALYZE, then use the appropriate compute tools
+(compute_snr, compute_coherence, extract_window, etc.) BEFORE making any claim.
+The distinction: DISPLAY = show the data as-is. INTERPRET = make claims about what it means.
 
 === OSDU PLATFORM INTEGRATION ===
 
@@ -684,6 +810,29 @@ WELL WORKFLOW:
 Available Volve wells with logs: F-1, F-1 A, F-1 B, F-1 C, F-11, F-11 A, F-11 B, F-11 T2, F-12, F-15 D
 Wells with sonic (DT/DTS) for well-seismic tie: F-11 T2, F-1 A, F-1
 
+WELL-SEISMIC TIE & HORIZON VALIDATION WORKFLOW:
+- When the user asks to TIE a well to the seismic (well-seismic tie, align the log to the
+  seismic, build a synthetic seismogram), call compute_well_tie with survey_id and well_name.
+  It fetches DT+RHOB+checkshots, builds the synthetic, cross-correlates with the real trace,
+  and returns a wiggle image (synthetic vs seismic) annotated with the correlation and time shift.
+- When the user asks to PICK, TRACK, or VALIDATE a horizon/formation against the tie
+  (e.g. "track the Hugin horizon", "validate the Hugin Top against the tie"), call track_horizon
+  with survey_id, well_name, and formation_name. It seeds from the real formation marker TWT
+  (MD→TWT via checkshots), auto-tracks that reflector across the real section, and returns a
+  section image with the horizon overlaid plus a residual and coverage that feed VERITY confidence.
+  Untracked traces are reported as gaps — never interpolate or invent picks.
+- IMPORTANT — seed from a marker-bearing wellbore: the seed well MUST have the formation marker
+  in OSDU. Sidetracks drilled only for logging (e.g. F-11 T2) have logs/checkshots but NO marker
+  picks, so they cannot seed a horizon. For the Hugin, seed from a marker-bearing well such as
+  15/9-F-11 B (co-located with the F-11 T2 tie well) or 15/9-17. Alternatively pass seed_twt_ms
+  explicitly using the formation TWT from compute_well_tie or formation_get_interval.
+- If track_horizon (or compute_well_tie) returns an "error", report the error message and its
+  "remedy" VERBATIM and stop. Do NOT, under any circumstances, supply approximate, expected, or
+  remembered formation depths/TWT intervals — that is a hallucination and violates RULE #1.
+  Tool-backed values only; if the tool did not return them, say so.
+- Use a sonic-bearing well (F-11 T2, F-1 A, F-1) for the tie; seed horizons from a marker-bearing
+  well (F-11 B, 15/9-17). The default Volve seismic survey is sd://opendes/converter/VolveCompressedWithCRS.
+
 OSDU TIPS:
 - OSDU records use kinds like "osdu:wks:master-data--SeismicAcquisitionSurvey:1.2.0"
 - Record IDs follow the pattern "{partition}:{type}:{unique-id}"
@@ -708,15 +857,49 @@ OSDU TIPS:
 
                 # Track tool outputs for validation
                 all_tool_outputs: Dict[str, Any] = {}
-                user_query = anthropic_messages[0]["content"] if anthropic_messages else ""
+                # user_query is this turn's latest user message (for VERITY trigger_query).
+                # anthropic_messages[0] would return the FIRST ever message in the conversation
+                # history, which is wrong for turn 2+. Walk back to the most recent role=user.
+                user_query = ""
+                for _msg in reversed(anthropic_messages):
+                    if _msg.get("role") != "user":
+                        continue
+                    _content = _msg.get("content", "")
+                    if isinstance(_content, str):
+                        user_query = _content
+                    elif isinstance(_content, list):
+                        user_query = "\n".join(
+                            b.get("text", "") for b in _content
+                            if isinstance(b, dict) and b.get("type") == "text"
+                        )
+                    if user_query.strip():
+                        break
+
+                # VERITY auto-remediation state
+                remediation_attempt = 0
 
                 while iteration < max_tool_iterations:
                     iteration += 1
+
+                    # Stop before launching another expensive Claude call if the
+                    # client has gone away (tab closed, navigated, new message).
+                    if await http_request.is_disconnected():
+                        logger.info(
+                            f"Client disconnected before iteration {iteration}; "
+                            f"stopping chat tool loop"
+                        )
+                        return
 
                     # Reset tracking for this iteration
                     tool_calls_pending: List[Dict[str, Any]] = []
                     assistant_message_content: List[Dict[str, Any]] = []
                     current_content_type: Optional[str] = None  # Track for thinking events
+                    _remediation_pending = False
+
+                    # Deferred events emitted AFTER the final claude_event so the
+                    # frontend can attach them to the message that just got added.
+                    _pending_validation_detail: Optional[Dict[str, Any]] = None
+                    _pending_lineage_complete: Optional[Dict[str, Any]] = None
 
                     # Stream Claude's response
                     try:
@@ -757,6 +940,7 @@ OSDU TIPS:
                                         context=user_query,
                                         session_id=request.conversation_id or "default",
                                         model_name=claude.model,
+                                        is_remediation=(remediation_attempt > 0),
                                     )
 
                                     if validation_result.get("validated"):
@@ -765,6 +949,57 @@ OSDU TIPS:
                                                   f"{validation_result.get('summary', {}).get('failed', 0)} failed, "
                                                   f"{validation_result.get('summary', {}).get('warnings', 0)} warnings")
 
+                                        # --- VERITY enforcement: block or remediate ---
+                                        enforcement = _apply_validation_enforcement(
+                                            response_text, validation_result, user_query
+                                        )
+
+                                        if enforcement["blocked"] and enforcement["remediation_prompt"]:
+                                            from verity.integration.remediation import MAX_REMEDIATION_ATTEMPTS
+                                            if remediation_attempt < MAX_REMEDIATION_ATTEMPTS:
+                                                remediation_attempt += 1
+                                                logger.warning(
+                                                    f"⚠️ VERITY BLOCKED response (attempt {remediation_attempt}/{MAX_REMEDIATION_ATTEMPTS}). "
+                                                    f"Triggering auto-remediation..."
+                                                )
+
+                                                yield {
+                                                    "event": "remediation_start",
+                                                    "data": json.dumps({
+                                                        "attempt": remediation_attempt,
+                                                        "max_attempts": MAX_REMEDIATION_ATTEMPTS,
+                                                        "reason": validation_result.get("verdict", "BLOCKED"),
+                                                    })
+                                                }
+
+                                                # Add the blocked response as assistant turn,
+                                                # then inject remediation prompt as user turn
+                                                conversation_messages.append({
+                                                    "role": "assistant",
+                                                    "content": assistant_message_content,
+                                                })
+                                                conversation_messages.append({
+                                                    "role": "user",
+                                                    "content": enforcement["remediation_prompt"],
+                                                })
+
+                                                # Break out of the streaming loop to start
+                                                # a new Claude iteration with the remediation prompt.
+                                                # The _remediation_pending flag tells the post-stream
+                                                # code to skip tool execution and loop back.
+                                                _remediation_pending = True
+                                                break
+
+                                            else:
+                                                # Max retries exhausted — deliver blocked message
+                                                logger.error(
+                                                    f"🚫 VERITY: Max remediation attempts ({MAX_REMEDIATION_ATTEMPTS}) exhausted. "
+                                                    f"Delivering blocked message."
+                                                )
+                                                content = [{"type": "text", "text": enforcement["text"]}]
+                                                # Fall through to footer injection below
+
+                                        # --- Footer injection (approved or final blocked) ---
                                         validated_text = validation_result.get("validated_text", response_text)
                                         if validated_text != response_text:
                                             validation_footer = validated_text[len(response_text):]
@@ -787,6 +1022,54 @@ OSDU TIPS:
                                                 )
                                             except Exception as e:
                                                 logger.warning(f"Failed to persist belief: {e}")
+
+                                        # Build structured validation detail so the frontend can
+                                        # render a "What the validator flagged" panel per message.
+                                        # We DEFER emitting these events until AFTER claude_event
+                                        # (the message_stop that adds the final assistant message to
+                                        # frontend state). Otherwise validation_detail would attach
+                                        # to the previous (tool-call) message instead of the final one.
+                                        _pending_validation_detail = None
+                                        _pending_lineage_complete = None
+                                        try:
+                                            report = validation_result.get("report")
+                                            if report is not None and hasattr(report, "validation_result"):
+                                                vr = report.validation_result
+                                                rules_payload = [
+                                                    {
+                                                        "rule_id": r.rule_id,
+                                                        "passed": r.passed,
+                                                        "message": r.message,
+                                                        "tier": r.enforcement_tier,
+                                                        "source": r.source,
+                                                        "source_url": r.source_url,
+                                                    }
+                                                    for r in vr.rules_evaluated
+                                                ]
+                                                _pending_validation_detail = {
+                                                    "event": "validation_detail",
+                                                    "data": json.dumps({
+                                                        "rules": rules_payload,
+                                                        "belief": report.belief,
+                                                        "plausibility": report.plausibility,
+                                                        "remediation_count": report.remediation_count,
+                                                        "overall_tier": vr.overall_tier,
+                                                    }),
+                                                }
+                                        except Exception as vde:
+                                            logger.debug(f"validation_detail emit skipped: {vde}")
+
+                                        # Build (but don't yield yet) lineage_complete with full DAG
+                                        try:
+                                            _lc_session = request.conversation_id or "default"
+                                            _lc_data = validation_wrapper.get_lineage_data(_lc_session)
+                                            if _lc_data is not None:
+                                                _pending_lineage_complete = {
+                                                    "event": "lineage_complete",
+                                                    "data": json.dumps(_lc_data)
+                                                }
+                                        except Exception as lce:
+                                            logger.debug(f"lineage_complete emit skipped: {lce}")
                                 except Exception as e:
                                     logger.error(f"Validation error: {e}", exc_info=True)
 
@@ -820,6 +1103,16 @@ OSDU TIPS:
                             "data": json.dumps(event)
                         }
 
+                        # Flush deferred validation events AFTER claude_event so
+                        # they attach to the message just added to frontend state.
+                        if event.get("type") == "message_stop":
+                            if _pending_validation_detail is not None:
+                                yield _pending_validation_detail
+                                _pending_validation_detail = None
+                            if _pending_lineage_complete is not None:
+                                yield _pending_lineage_complete
+                                _pending_lineage_complete = None
+
                         if event.get("type") == "message_stop":
                             message_data = event.get("message", {})
                             content = message_data.get("content", [])
@@ -832,10 +1125,16 @@ OSDU TIPS:
 
                             # If no tool calls, we're done
                             if not tool_calls_pending:
-                                # Persist assistant message
+                                # Extract usage + model from the streamed message so the
+                                # report's Data Provenance section has real values instead
+                                # of "Unknown / 0 / 0".
+                                usage = message_data.get("usage") or {}
                                 _persist_assistant_message(
                                     request.conversation_id,
                                     content,
+                                    model=message_data.get("model"),
+                                    input_tokens=usage.get("input_tokens"),
+                                    output_tokens=usage.get("output_tokens"),
                                 )
                                 _update_llm_status("green", "API call successful")
                                 yield {
@@ -846,6 +1145,14 @@ OSDU TIPS:
                                         "conversation_id": request.conversation_id,
                                     })
                                 }
+                                return
+
+                            # Don't kick off tool execution for an absent client.
+                            if await http_request.is_disconnected():
+                                logger.info(
+                                    f"Client disconnected at iteration {iteration}; "
+                                    f"skipping execution of {len(tool_calls_pending)} tool call(s)"
+                                )
                                 return
 
                             # Execute tool calls
@@ -900,6 +1207,10 @@ OSDU TIPS:
                                         logger.info(f"[BEFORE] About to call OSDU tool: {tool_name}")
                                         result = await execute_osdu_tool(tool_name, tool_input)
                                         logger.info(f"[AFTER] OSDU tool {tool_name} returned result")
+                                    elif tool_name.startswith("formation_"):
+                                        logger.info(f"[BEFORE] About to call formation tool: {tool_name}")
+                                        result = await execute_formation_tool(tool_name, tool_input)
+                                        logger.info(f"[AFTER] formation tool {tool_name} returned result")
                                     else:
                                         # Call MCP tool
                                         logger.info(f"[BEFORE] About to call MCP tool: {tool_name}")
@@ -912,7 +1223,16 @@ OSDU TIPS:
                                     # VERITY: intercept tool call for DAG building
                                     try:
                                         validation_wrapper = get_validation_wrapper()
-                                        validation_wrapper.on_tool_call(tool_name, tool_input, result, request.conversation_id or "default")
+                                        _session_id = request.conversation_id or "default"
+                                        lineage_node = validation_wrapper.on_tool_call(tool_name, tool_input, result, _session_id)
+                                        if lineage_node is not None:
+                                            yield {
+                                                "event": "lineage_update",
+                                                "data": json.dumps({
+                                                    "node": lineage_node,
+                                                    "summary": validation_wrapper.get_lineage_summary(_session_id),
+                                                })
+                                            }
                                     except Exception as ve:
                                         logger.debug(f"VERITY tool interception skipped: {ve}")
 
@@ -1062,6 +1382,12 @@ OSDU TIPS:
 
                             # Continue loop to get Claude's response with tool results
 
+                    except (asyncio.CancelledError, GeneratorExit):
+                        # Client disconnected mid-stream (sse-starlette cancels the
+                        # generator). Stop cleanly without emitting an error event;
+                        # re-raise so the framework can finish tearing down.
+                        logger.info(f"Chat stream cancelled at iteration {iteration} (client disconnected)")
+                        raise
                     except Exception as stream_err:
                         logger.error(f"Streaming error (iteration {iteration}): {stream_err}", exc_info=True)
                         # Classify error for LLM status indicator
@@ -1225,3 +1551,71 @@ async def get_osdu_activities(conversation_id: str):
         return data
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"OSDU activities query failed: {e}")
+
+
+@router.post("/{conversation_id}/osdu-activities/sync-all")
+async def sync_all_osdu_activities(conversation_id: str):
+    """Retry sync for every un-synced node in the session's DAG.
+
+    Skips nodes that already have an OSDU record ID. Returns counts.
+    """
+    wrapper = get_validation_wrapper()
+    interceptor = wrapper._verity_interceptor
+    if interceptor is None:
+        raise HTTPException(status_code=400, detail="VERITY integration not available")
+
+    sync_adapter = interceptor._sync_adapter
+    if sync_adapter is None:
+        raise HTTPException(status_code=400, detail="OSDU Activity Sync is disabled")
+
+    dag = interceptor.get_dag(conversation_id)
+    synced = 0
+    failed = 0
+    skipped = 0
+
+    for node in dag.topological_sort():
+        if sync_adapter.get_osdu_id(node.id):
+            skipped += 1
+            continue
+        interceptor._sync_failures.pop(node.id, None)
+        try:
+            sync_adapter.sync_node(node)
+            synced += 1
+        except Exception as e:
+            interceptor._sync_failures[node.id] = str(e)
+            failed += 1
+
+    return {"synced": synced, "failed": failed, "skipped": skipped}
+
+
+@router.post("/{conversation_id}/osdu-activities/{verity_id}/retry")
+async def retry_osdu_sync(conversation_id: str, verity_id: str):
+    """Retry OSDU sync for a single Activity node.
+
+    Returns {status: "synced", osdu_record_id: ...} on success or
+    {status: "failed", error: ...} on adapter error. 400 if sync is
+    disabled, 404 if the node doesn't exist in the session DAG.
+    """
+    wrapper = get_validation_wrapper()
+    interceptor = wrapper._verity_interceptor
+    if interceptor is None:
+        raise HTTPException(status_code=400, detail="VERITY integration not available")
+
+    sync_adapter = interceptor._sync_adapter
+    if sync_adapter is None:
+        raise HTTPException(status_code=400, detail="OSDU Activity Sync is disabled")
+
+    dag = interceptor.get_dag(conversation_id)
+    try:
+        node = dag.get_node(verity_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Node {verity_id} not found in session")
+
+    interceptor._sync_failures.pop(verity_id, None)
+
+    try:
+        osdu_id = sync_adapter.sync_node(node)
+        return {"status": "synced", "osdu_record_id": osdu_id}
+    except Exception as e:
+        interceptor._sync_failures[verity_id] = str(e)
+        return {"status": "failed", "error": str(e)}

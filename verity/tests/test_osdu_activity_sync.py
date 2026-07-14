@@ -127,6 +127,42 @@ class TestOSDUActivitySyncMapping:
         param_titles = [p.Title for p in record.parameters]
         assert "ComputeTier" in param_titles
 
+    def test_osdu_record_has_indexable_verity_search_tags(self):
+        """VERITY fields duplicated into Parameters so OSDU Search indexes them.
+
+        Without this, session_id / belief / validation_tier live only in
+        ExtensionProperties, which OSDU does not index by default.
+        """
+        sync, _ = _make_sync()
+        ai = _make_activity(id="node-x", session_id="sess-search-demo")
+
+        record = sync.build_osdu_record(ai)
+        by_title = {p.Title: p.StringParameter for p in record.parameters}
+
+        assert by_title["VERITY_SessionID"] == "sess-search-demo"
+        assert by_title["VERITY_ValidationTier"] == "PASS"
+        assert by_title["VERITY_Status"] == ai.status
+        assert by_title["VERITY_Belief"] == "0.4900"
+        assert by_title["VERITY_ConflictK"] == "0.0150"
+        # Remediation tag only appears if remediation was attempted.
+        assert "VERITY_Remediation" not in by_title
+
+    def test_osdu_record_tags_remediation_when_attempted(self):
+        sync, _ = _make_sync()
+        ai = _make_activity(
+            validation=ValidationResult(
+                rules_evaluated=[
+                    RuleOutcome(rule_id="VR-C03", passed=False, message="fail", enforcement_tier="CRITICAL"),
+                ],
+                remediation_attempted=True,
+                remediation_succeeded=True,
+            ),
+        )
+
+        record = sync.build_osdu_record(ai)
+        by_title = {p.Title: p.StringParameter for p in record.parameters}
+        assert by_title["VERITY_Remediation"] == "succeeded"
+
     def test_sync_node_returns_osdu_id(self):
         sync, manager = _make_sync()
         ai = _make_activity()

@@ -184,6 +184,20 @@ def update_conversation(
     )
 
 
+@router.delete("", status_code=200)
+def delete_all_conversations(
+    store: ConversationStore = Depends(_get_conversation_store),
+):
+    count = store.delete_all_conversations()
+    # Clear all in-memory VERITY DAGs
+    try:
+        from ..validation_wrapper import get_validation_wrapper
+        get_validation_wrapper().clear_all_sessions()
+    except Exception as e:
+        logger.warning(f"Failed to clear VERITY sessions: {e}")
+    return {"deleted_count": count}
+
+
 @router.delete("/{conv_id}", status_code=204)
 def delete_conversation(
     conv_id: str,
