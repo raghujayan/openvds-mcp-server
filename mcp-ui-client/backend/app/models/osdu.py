@@ -10,6 +10,7 @@ All models follow OSDU schema conventions:
 - ACLs: {group}@{partition}.dataservices.energy
 """
 
+import os
 from typing import Dict, List, Any, Optional, Literal
 from pydantic import BaseModel, Field
 from datetime import datetime
@@ -23,7 +24,8 @@ from enum import Enum
 ADME_URL = "https://bluwareadme.energy.azure.com"
 ADME_TENANT = "242f3933-0d14-45d1-96f9-105765b32e6f"
 ADME_CLIENT_ID = "6ce962ab-3b12-4045-b815-b10bac27b90e"
-ADME_CLIENT_SECRET = "***REMOVED***"
+# Secret must come from the environment — never hardcode credentials.
+ADME_CLIENT_SECRET = os.environ.get("ADME_CLIENT_SECRET", "")
 
 
 class OSDUProfile(BaseModel):

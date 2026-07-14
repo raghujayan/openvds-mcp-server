@@ -54,6 +54,9 @@ logs/
 .env
 .env.local
 
+# Runtime settings store (contains OSDU credentials)
+mcp-ui-client/backend/geoagent-settings.json
+
 # VDS Data (large files)
 *.vds
 data/
