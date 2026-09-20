@@ -1,6 +1,6 @@
-# OpenVDS MCP Server
-
 An MCP (Model Context Protocol) server that enables AI-assisted access to Bluware OpenVDS seismic and volumetric data through natural language queries.
+
+Built so geoscientists and engineers can explore massive seismic surveys conversationally — asking questions in plain English instead of writing data-access code.
 
 ## Overview
 
@@ -13,20 +13,23 @@ This MCP server bridges large-scale volumetric datasets (seismic surveys, geophy
 
 ## Features
 
-### Real OpenVDS Integration ✅
-**All data access uses the actual OpenVDS Python API:**
-- Real VDS file opening with `openvds.open()`
-- Actual metadata extraction using OpenVDS layout descriptors
-- Real data extraction using `requestVolumeSubset()` with NumPy arrays
-- Calculates statistics from actual seismic amplitude data
-- Demo mode only as fallback when no VDS files are available
+### OpenVDS Integration
+
+All data access goes through the OpenVDS Python API:
+
+- VDS file opening with `openvds.open()`
+- Metadata extraction using OpenVDS layout descriptors
+- Data extraction using `requestVolumeSubset()` with NumPy arrays
+- Statistics calculated from actual seismic amplitude data
 
 ### MCP Resources
+
 - Survey metadata catalogs (extracted from real VDS files)
 - Server capabilities information
 - Data structure documentation
 
 ### MCP Tools
+
 - `extract_inline`: Extract inline slices from seismic surveys using OpenVDS
 - `extract_crossline`: Extract crossline slices using OpenVDS
 - `extract_volume_subset`: Extract volumetric subsets using OpenVDS
@@ -34,6 +37,7 @@ This MCP server bridges large-scale volumetric datasets (seismic surveys, geophy
 - `list_available_surveys`: List all available surveys with filtering
 
 ### MCP Prompts
+
 - `survey_discovery`: Find surveys matching specific criteria
 - `data_quality_check`: Analyze data quality for a survey
 - `extract_seismic_section`: Extract specific seismic sections
@@ -45,20 +49,21 @@ This MCP server bridges large-scale volumetric datasets (seismic surveys, geophy
 
 **OpenVDS Python wheels are not available for macOS.** The easiest way to run this server on macOS is using Docker:
 
-1. **Install [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop)**
-
+1. **Install Docker Desktop for Mac**
 2. **Build the Docker image**:
-   ```bash
-   ./run-docker.sh
-   ```
 
-3. **Configure Claude Desktop** - See [DOCKER.md](DOCKER.md) for complete setup instructions
+```
+./run-docker.sh
+```
 
-**📖 Full Docker Guide**: [DOCKER.md](DOCKER.md)
+3. **Configure Claude Desktop** - See DOCKER.md for complete setup instructions
+
+**📖 Full Docker Guide**: DOCKER.md
 
 ### Linux/Windows Users
 
 #### Requirements
+
 - Python 3.11+
 - OpenVDS Python SDK (available via pip on Linux/Windows)
 - MCP SDK
@@ -66,11 +71,13 @@ This MCP server bridges large-scale volumetric datasets (seismic surveys, geophy
 #### Setup
 
 1. Install dependencies:
-```bash
+
+```
 pip install mcp openvds anthropic pydantic aiohttp
 ```
 
 2. Configure the server in your MCP client settings (e.g., Claude Desktop `config.json`):
+
 ```json
 {
   "mcpServers": {
@@ -86,48 +93,55 @@ pip install mcp openvds anthropic pydantic aiohttp
 ```
 
 3. Run the server:
-```bash
+
+```
 python src/openvds_mcp_server.py
 ```
 
 ## Usage
 
-### Demo Mode (Fallback Only)
-The server runs in demo mode **only when no VDS files are found**. Demo mode returns simulated responses for testing the MCP protocol without real data.
+### With Real VDS Files
 
-### With Real VDS Files (Production Use)
-**To use real OpenVDS data extraction**, set the `VDS_DATA_PATH` environment variable to point to your VDS data directories:
-```bash
+Set the `VDS_DATA_PATH` environment variable to point to your VDS data directories:
+
+```
 export VDS_DATA_PATH="/data/seismic:/data/surveys"
 python src/openvds_mcp_server.py
 ```
 
 The server will:
+
 1. Scan all `.vds` files in the specified paths
 2. Extract real metadata using OpenVDS layout API
 3. Provide actual data extraction with real amplitude statistics
 4. Calculate quality metrics from real seismic data
 
-**Note**: Without real VDS files, you can test the MCP protocol but won't get actual seismic data.
+### Demo Mode
+
+If no VDS files are found, the server runs in demo mode with simulated responses so you can test the MCP protocol without real data.
 
 ### Example Queries
 
 **Discover Surveys:**
+
 ```
 "Show me all 3D seismic surveys acquired in the Gulf of Mexico after 2023"
 ```
 
 **Extract Data:**
+
 ```
 "Extract inline 2500 from the Gulf of Mexico 2023 survey"
 ```
 
 **Data Quality:**
+
 ```
 "Analyze the data quality of the North Sea survey and identify any issues"
 ```
 
 **Compare Surveys:**
+
 ```
 "Compare the Permian Basin 2022 survey with the Gulf of Mexico 2023 survey"
 ```
@@ -137,21 +151,25 @@ The server will:
 ```
 OpenVDS MCP Server
 ├── src/openvds_mcp_server.py  # Main MCP server implementation
-├── src/vds_client.py           # OpenVDS integration layer
-├── config.json                 # MCP client configuration
-└── README.md                   # Documentation
+├── src/vds_client.py          # OpenVDS integration layer
+├── config.json                # MCP client configuration
+└── README.md                  # Documentation
 ```
 
 ## Key Components
 
 ### Server Layer (`openvds_mcp_server.py`)
+
 Implements MCP protocol handlers:
+
 - Resource listing and reading
 - Tool execution
 - Prompt templates
 
 ### VDS Client Layer (`vds_client.py`)
+
 Provides OpenVDS integration:
+
 - Survey discovery and metadata extraction
 - Data slice extraction
 - Statistics and quality analysis
@@ -168,7 +186,9 @@ Provides OpenVDS integration:
 
 ## Security Considerations
 
-- Authentication and authorization for enterprise deployments
+For production deployments, consider:
+
+- Authentication and authorization
 - Rate limiting for large data requests
 - Secure handling of cloud storage credentials
 - Audit trails for data access
@@ -192,6 +212,6 @@ MIT License - See LICENSE file for details
 
 ## References
 
-- [Model Context Protocol](https://modelcontextprotocol.io/)
-- [OpenVDS Documentation](https://osdu.pages.opengroup.org/platform/domain-data-mgmt-services/seismic/open-vds/)
-- [Bluware VDS](https://www.bluware.com/)
+- [Model Context Protocol](https://modelcontextprotocol.io)
+- [OpenVDS Documentation](https://osdu.pages.opengroup.org)
+- [Bluware VDS](https://www.bluware.com)
